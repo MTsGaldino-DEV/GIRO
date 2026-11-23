@@ -2715,3 +2715,43 @@ button.filtro-suspenso[aria-pressed="true"] { border-color: var(--color-brand); 
 .btn--fantasma[aria-busy="true"]::before {
   background: var(--color-brand-wash);
 }
+
+/* Radar no celular (<768px): cada linha vira um cartão. A tabela de 1100px
+   obrigava a rolar de lado, deixava o nome fora da tela e, com o zoom afastado,
+   uma área em branco à direita. O cabeçalho (e a ordenação por coluna) fica só
+   no desktop. */
+@media (max-width: 767px) {
+  .tabela.tabela--lista { min-width: 0; display: block; }
+  .tabela--lista thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tabela--lista tbody { display: block; }
+  .tabela--lista tbody tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .tabela--lista tbody tr:last-child { border-bottom: 0; }
+  .tabela--lista td,
+  .tabela--lista td:first-child,
+  .tabela--lista td:last-child,
+  .tabela--lista tbody tr:hover td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+  }
+  .tabela--lista tbody tr.linha--amanha { background: var(--color-status-critico-bg); box-shadow: inset 4px 0 0 #C62828; }
+  .tabela--lista td.td-colaborador { grid-column: 1 / -1; }
+  .tabela--lista td[data-rotulo]::before {
+    content: attr(data-rotulo);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 0.6875rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-ink-faint);
+  }
+  .tabela--lista td.td-acao { grid-column: 1 / -1; }
+}

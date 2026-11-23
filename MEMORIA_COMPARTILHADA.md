@@ -1303,3 +1303,13 @@ escolheu testar duas medidas baratas primeiro:
 - Preparação do Codex em 19/11 concluída: não há mais publicação pendente.
 - Não verificado por mim: o resultado final na página (ordem das imagens, capa, tags). Continuam pendentes as autorizações para citar Engelmig, CEMIG e GESET, os direitos do logotipo e as métricas de adoção. O case não alega nada disso.
 - Sem commit.
+
+## Segurança 0026, Radar no celular, logos, AVP — 23/11/2026 (Claude)
+
+- **Respostas de Matheus (23/11):** redesign aprovado; pré-carregamento das abas ficou bom; backup do Supabase ainda não feito (futuro: aba de backup, nos moldes do TraceOne); não citar CEMIG nem Engelmig; direitos do logotipo são de Matheus.
+- **Migration 0026 aplicada ao banco real** (`db:push --only 0026`): `fn_gerar_itens_pendentes()` sem EXECUTE para `anon`/`public`; `authenticated` (botão do Radar) e `service_role` (cron) mantidos. Verificado com `has_function_privilege`: anon false, authenticated true, service_role true. As outras 24 funções `SECURITY DEFINER` expostas ao anon têm guarda por papel/uid; revogar também seria endurecimento extra, não feito.
+- **Radar no celular (<768px):** cada linha da `.tabela--lista` vira cartão (CSS no fim de `globals.css`; `data-rotulo` e `td-colaborador`/`td-acao` em `LinhaItem`). Sem rolagem lateral; cabeçalho e ordenação por coluna só no desktop. Typecheck ok, **não visto no navegador** (precisa de login).
+- **Logos:** fonte declarada IBM Plex Sans (era Inter) e subtítulo "Gestão integrada de requisitos ocupacionais" 13px mais baixo (y 81 → 94) nos 4 SVG (`public/` e `portfolio-case/assets/branding/`). `manifest.ts`: `background_color` agora `#E4E7EA` (névoa do app). Não visto na tela de login.
+- **AVP anexadas:** 238 colaboradores têm AVP com arquivo (233 ativos de 250); última data mais antiga 07/05/2021, mais recente 11/11/2026; por ano: 2021:1, 2022:2, 2023:3, 2024:17, 2025:103, 2026:112; nenhuma estimada. Lista em `data/avp-anexados-ultima-data.csv` (ignorado pelo Git).
+- **`package-lock.json`:** diferença era só fim de linha (LF/CRLF); restaurado ao commit.
+- Pendente: e-mail semanal (decisão até 23/11) segue em aberto; conferir Radar/login no celular; commit/push desta rodada.

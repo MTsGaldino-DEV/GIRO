@@ -13,7 +13,7 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Controle de ASO da UEN 211.",
     start_url: "/",
     display: "standalone",
-    background_color: "#F2F1EC",
+    background_color: "#E4E7EA",
     theme_color: "#0E7C74",
     lang: "pt-BR",
     icons: [

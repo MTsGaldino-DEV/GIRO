@@ -448,7 +448,7 @@ function LinhaItem({
   const agenda = item.etapa === "agendado" ? prazoAgendamento(item.data_agendada) : null;
   return (
     <tr className={agenda?.amanha ? "linha--amanha" : undefined}>
-      <td>
+      <td className="td-colaborador">
         <div className="flex items-center gap-2.5 min-w-0">
           <AvatarColaborador nome={item.nome} fotoUrl={fotoUrl} />
           <div className="min-w-0">
@@ -462,17 +462,17 @@ function LinhaItem({
           {janela && <Info>{janela}</Info>}
         </div>
       </td>
-      <td className="text-label">{item.requisito}</td>
-      <td className="text-label">
+      <td className="text-label" data-rotulo="Requisito">{item.requisito}</td>
+      <td className="text-label" data-rotulo="Supervisor">
         {item.supervisor_nome ?? <span className="text-ink-faint">Sem supervisor</span>}
       </td>
-      <td className="tabular">{formatarData(item.data_vencimento)}</td>
-      <td>
+      <td className="tabular" data-rotulo="Vencimento">{formatarData(item.data_vencimento)}</td>
+      <td data-rotulo="Status">
         <SeloStatus status={status} dias={null} titulo />
       </td>
-      <td className={`tabular faltam${faltam.vencido ? " faltam--vencido" : ""}`}>{faltam.texto}</td>
+      <td data-rotulo="Faltam" className={`tabular faltam${faltam.vencido ? " faltam--vencido" : ""}`}>{faltam.texto}</td>
       {mostrarAgendamento && (
-        <td className="tabular text-label">
+        <td className="tabular text-label" data-rotulo="Agendado para">
           {item.data_agendada ? (
             <>
               <span className="block">
@@ -488,7 +488,7 @@ function LinhaItem({
           )}
         </td>
       )}
-      <td className="text-label">
+      <td className="text-label" data-rotulo="Etapa">
         <span className="block font-medium">{ETAPA_ROTULO[item.etapa]}</span>
         {item.dono !== "ninguem" && (
           <span className="block mt-0.5">
@@ -502,7 +502,7 @@ function LinhaItem({
           </span>
         )}
       </td>
-      <td>
+      <td className="td-acao">
         <AcoesLinha item={item} aoConcluir={aoConcluirAcao} />
       </td>
     </tr>
