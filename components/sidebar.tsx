@@ -69,7 +69,12 @@ const ITEM_COLABORADORES: ItemNav = {
 const ITEM_SUPERVISORES: ItemNav = { href: "/qsms/supervisores", rotulo: "Supervisores", Icone: IconeSupervisores };
 const ITEM_AUSENCIAS: ItemNav = { href: "/qsms/ausencias", rotulo: "Ausências", Icone: IconeAusencias };
 const ITEM_USUARIOS: ItemNav = { href: "/admin/usuarios", rotulo: "Gestão de usuários", Icone: IconeUsuarios };
-const ITEM_TRATAMENTO: ItemNav = { href: "/admin/tratamento", rotulo: "Tratamento", Icone: IconeChave };
+const ITEM_CONFERENCIA_ASO: ItemNav = {
+  href: "/qsms/conferencia-aso",
+  rotulo: "Conferência de ASO",
+  Icone: IconeBase,
+};
+const ITEM_TRATAMENTO:ItemNav = { href: "/admin/tratamento", rotulo: "Tratamento", Icone: IconeChave };
 
 /**
  * Menu por papel (spec de 13/11, seção 5).
@@ -96,6 +101,7 @@ function secoesDoPapel(papel: Perfil["papel"]): SecaoNav[] {
     id: "gestao",
     rotulo: "Gestão",
     entradas: [
+      { tipo: "link", item: ITEM_CONFERENCIA_ASO },
       {
         tipo: "grupo",
         id: "cadastros",
@@ -484,17 +490,23 @@ export function Sidebar({
   perfil,
   recolhidaInicial = true,
   pendenciasTratamento,
+  pendenciasConferenciaAso,
   emDia = null,
 }: {
   perfil: Perfil;
   recolhidaInicial?: boolean;
   /** Tarefas aguardando tratativa (só o admin recebe): vira contador no item Tratamento. */
   pendenciasTratamento?: number;
+  /** ASOs na fila de conferência manual (QSMS e admin): contador do item Conferência de ASO. */
+  pendenciasConferenciaAso?: number;
   /** Resumo do anel "Em dia"; null (falha ou sem colaboradores) esconde o anel. */
   emDia?: ResumoEmDia | null;
 }) {
   const pathname = usePathname();
-  const contadores: Contadores = { [ITEM_TRATAMENTO.href]: pendenciasTratamento };
+  const contadores: Contadores = {
+    [ITEM_TRATAMENTO.href]: pendenciasTratamento,
+    [ITEM_CONFERENCIA_ASO.href]: pendenciasConferenciaAso,
+  };
   const [gavetaAberta, setGavetaAberta] = useState(false);
   const [recolhida, setRecolhida] = useState(recolhidaInicial);
   const [dica, setDica] = useState<{ texto: string; topo: number } | null>(null);

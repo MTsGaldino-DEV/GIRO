@@ -1,0 +1,116 @@
+// Testa as partes puras da identificação de ASO (scripts/lib/aso-data.mjs): filtro de
+// nome de arquivo, leitura de datas do texto de OCR e regra de aceitação conservadora.
+// Os textos são inventados; nenhum dado real.
+// Rodar: npm run teste:identificar-aso
+import assert from "node:assert/strict";
+import { anosNoNome, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas } from "./lib/aso-data.mjs";
+
+let falhas = 0;
+function caso(nome, fn) {
+  try {
+    fn();
+    console.log(`ok   ${nome}`);
+  } catch (e) {
+    falhas++;
+    console.log(`FALHA ${nome}\n     ${e.message}`);
+  }
+}
+const HOJE = "2026-11-23";
+const cand = (p) => ehCandidatoAso(p).candidato;
+
+caso("filtro: nomes de ASO passam", () => {
+  for (const p of ["ASOS/ASO 2026.pdf", "ASOS/ASO RT - FULANO.pdf", "ASO/aso-2025.PDF", "Fulano ASO.jpg", "ASO_2026.png", "GESET/ATESTADO DE SAÚDE OCUPACIONAL 2026.pdf", "asos/ASOS 2024.jpeg"]) {
+    assert.equal(cand(p), true, p);
+  }
+});
+caso("filtro: avaliação psicológica, atestado e documentação inicial ficam fora", () => {
+  for (const p of ["ASOS/AV PSIC 2025.pdf", "ASOS/PSIC - FULANO.pdf", "ASOS/ASO PSIC 2026.pdf", "ASOS/AVP 2026.pdf", "ATESTADOS/ATESTADO MÉDICO 2026.pdf", "DOCUMENTAÇÃO INICIAL/ASO ADMISSIONAL.pdf", "ASOS/AVALIACAO_PSICOLOGICA.pdf"]) {
+    assert.equal(cand(p), false, p);
+  }
+});
+caso("filtro: palavras que apenas contêm 'aso' não valem; formato fora do aceito não vale", () => {
+  assert.equal(cand("CERTIFICADOS/CASO 2026.pdf"), false);
+  assert.equal(cand("ASOS/ASO 2026.docx"), false);
+  assert.equal(cand("ASOS/ASO 2026.xlsx"), false);
+  assert.equal(cand("CERTIFICADOS/NR10 2026.pdf"), false);
+});
+
+caso("anos no nome: 4 dígitos soltos", () => {
+  assert.deepEqual(anosNoNome("ASO 2026.pdf"), [2026]);
+  assert.deepEqual(anosNoNome("ASO RT 2025 (2).pdf"), [2025]);
+  assert.deepEqual(anosNoNome("ASO -FULANO.pdf"), []);
+  assert.deepEqual(anosNoNome("ASO 20260101.pdf"), []);
+});
+
+caso("datas: formatos com ano de 2 e 4 dígitos, espaço do OCR e data inexistente", () => {
+  assert.deepEqual(extrairDatas("a\n20/07/ 26\nb 05/02/2026").map((d) => d.iso), ["2026-07-20", "2026-02-05"]);
+  assert.deepEqual(extrairDatas("31/02/2026"), []);
+  assert.deepEqual(extrairDatas("05102/26 e 99/99/2026"), []);
+});
+
+caso("rótulo DATA: pega a data na linha ou nas 2 seguintes, não a de nascimento", () => {
+  assert.deepEqual(datasRotuladas("DATA:\nERGONOMICO\n12/03/2026").map((d) => d.iso), ["2026-03-12"]);
+  assert.deepEqual(datasRotuladas("Data: 12/03/2026").map((d) => d.iso), ["2026-03-12"]);
+  assert.deepEqual(datasRotuladas("Data de nascimento: 12/03/1985").map((d) => d.iso), []);
+  assert.deepEqual(datasRotuladas("DATA:\na\nb\nc\n12/03/2026").map((d) => d.iso), []);
+});
+
+caso("datas repetidas: precisa de 3 linhas; nascimento e emissão não contam", () => {
+  assert.deepEqual(datasRepetidas("a 20/07/26\nb 20/07/26\nc 20/07/26").map((d) => d.iso), ["2026-07-20"]);
+  assert.deepEqual(datasRepetidas("a 20/07/26\nb 20/07/26").map((d) => d.iso), []);
+  assert.deepEqual(datasRepetidas("Data de emissão 20/07/2026\nEmissão 20/07/2026\nEmissão 20/07/2026").map((d) => d.iso), []);
+});
+
+const dec = (texto, nome = "ASO.pdf", extra = {}) => decidirData({ texto, nome, hoje: HOJE, ...extra });
+
+caso("aceita: DATA: impressa + ano igual ao do nome", () => {
+  const r = dec("DATA: 12/03/2026", "ASO 2026.pdf");
+  assert.equal(r.aceita, true);
+  assert.equal(r.data, "2026-03-12");
+});
+caso("aceita: DATA: impressa sem ano no nome, com 2 datas de exames coerentes", () => {
+  const r = dec("DATA: 12/03/2026\nAudiometria 11/03/2026\nHemograma 10/03/2026");
+  assert.equal(r.aceita, true);
+});
+caso("recusa: DATA: impressa sem ano no nome e sem exames", () => {
+  const r = dec("DATA: 12/03/2026");
+  assert.equal(r.aceita, false);
+  assert.equal(r.sugerida, "2026-03-12");
+});
+caso("recusa: ano do nome diferente do ano da data", () => {
+  assert.equal(dec("DATA: 12/03/2026", "ASO 2025.pdf").aceita, false);
+});
+caso("recusa: data no futuro e data anterior a 2015", () => {
+  assert.equal(dec("DATA: 12/03/2027", "ASO 2027.pdf").aceita, false);
+  assert.equal(dec("DATA: 12/03/2010", "ASO 2010.pdf").aceita, false);
+});
+caso("recusa: duas datas diferentes junto a DATA:", () => {
+  const r = dec("DATA: 12/03/2026\nDATA: 20/04/2026", "ASO 2026.pdf");
+  assert.equal(r.aceita, false);
+  assert.equal(r.sugerida, undefined);
+});
+caso("recusa: ano de 2 dígitos sem ano igual no nome", () => {
+  assert.equal(dec("DATA: 12/03/26", "ASO.pdf").aceita, false);
+  assert.equal(dec("DATA: 12/03/26", "ASO 2026.pdf").aceita, true);
+});
+caso("recusa: data manuscrita (sem data legível) vai para manual", () => {
+  const r = dec("ASO ATESTADO DE SAUDE\nDATA:\n— / _ /\nAPTO", "ASO 2026.pdf");
+  assert.equal(r.aceita, false);
+  assert.equal(r.sugerida, undefined);
+});
+caso("aceita: data carimbada em 3+ linhas, sem DATA:", () => {
+  assert.equal(dec("a 20/07/26\nb 20/07/26\nc 20/07/26", "ASO - FULANO.pdf").data, "2026-07-20");
+});
+caso("recusa: duas datas repetidas diferentes, ou repetida que contradiz o nome", () => {
+  assert.equal(dec("a 20/07/26\nb 20/07/26\nc 20/07/26\nd 21/07/26\ne 21/07/26\nf 21/07/26").aceita, false);
+  assert.equal(dec("a 20/07/26\nb 20/07/26\nc 20/07/26", "ASO 2025.pdf").aceita, false);
+});
+caso("recusa: a data de emissão de laudo e a de nascimento nunca viram data do ASO", () => {
+  assert.equal(dec("Nascimento: 30/11/1985\nData de emissão: 22/10/2026", "ASO 2026.pdf").aceita, false);
+});
+
+if (falhas) {
+  console.log(`\n${falhas} falha(s).`);
+  process.exit(1);
+}
+console.log("\nTodos os testes passaram.");

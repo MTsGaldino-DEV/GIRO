@@ -22,6 +22,22 @@ async function contarTratamento(): Promise<number | undefined> {
   }
 }
 
+/** Mesmo critério do contador do Tratamento: se a consulta falhar, o contador some. */
+async function contarConferenciaAso(): Promise<number | undefined> {
+  try {
+    const supabase = await criarClienteServidor();
+    const { count, error } = await supabase
+      .from("aso_arquivos")
+      .select("id", { count: "exact", head: true })
+      .eq("situacao", "pendente");
+    if (error) throw error;
+    return count ?? 0;
+  } catch (erro) {
+    console.error("Layout: falha ao contar ASOs para conferir", erro);
+    return undefined;
+  }
+}
+
 /** O anel "Em dia" também é enfeite: se a consulta falhar, o cartão fica só com a conta. */
 async function resumirEmDia(perfil: Perfil): Promise<ResumoEmDia | null> {
   try {
@@ -36,9 +52,10 @@ async function resumirEmDia(perfil: Perfil): Promise<ResumoEmDia | null> {
 export default async function LayoutApp({ children }: { children: React.ReactNode }) {
   const perfil = await exigirPerfil();
 
-  const [armazenamento, pendenciasTratamento, emDia] = await Promise.all([
+  const [armazenamento, pendenciasTratamento, pendenciasConferenciaAso, emDia] = await Promise.all([
     cookies(),
     perfil.papel === "admin" ? contarTratamento() : undefined,
+    perfil.papel === "supervisor" ? undefined : contarConferenciaAso(),
     resumirEmDia(perfil),
   ]);
   const recolhida = estaRecolhida(armazenamento.get(COOKIE_SIDEBAR)?.value);
@@ -55,6 +72,7 @@ export default async function LayoutApp({ children }: { children: React.ReactNod
           perfil={perfil}
           recolhidaInicial={recolhida}
           pendenciasTratamento={pendenciasTratamento}
+          pendenciasConferenciaAso={pendenciasConferenciaAso}
           emDia={emDia}
         />
         <div className="app-conteudo">
