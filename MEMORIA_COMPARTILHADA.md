@@ -1269,3 +1269,37 @@ escolheu testar duas medidas baratas primeiro:
 - Verificado: tsc 0, `teste:dashboard` ok (casos novos de `somarMeses` e
   `antecedenciaMedia`), consulta real: 496 aptos, média 6 meses = 13 dias.
   Conferência visual logada pendente com Matheus. Sem commit.
+
+## Case de portfólio — 19/11/2026 (Claude)
+
+- Material de portfólio em `portfolio-case/` (README, 01 a 08 em .md, `assets/` com logos copiados e 3 diagramas Mermaid). Só leitura: sem execução do app, banco ou scripts.
+- Contém descoberta, estratégia, análise técnica, marca e design, case editorial de 12 seções, storyboard do Behance (12 frames), plano de capturas e relatório de verificação.
+- Sem screenshots: o GIRO só roda com o Supabase de produção. Capturar só em projeto Supabase separado com `seed:teste`, nunca no banco real.
+- Pendências: autorização para citar Engelmig, CEMIG e GESET; confirmar produção, número de usuários e autoria do logotipo; logos ainda declaram Inter e `manifest.ts` o fundo bege antigo.
+
+## Portfólio visual full stack — 19/11/2026 (Codex)
+
+- Criada apresentação independente em `portfolio-case/index.html`, com CSS/JS locais, usando documentos 01–08 como fonte. APPWEB identifica o portfólio e GIRO é o case principal; foco em produto, frontend, backend, dados, integração e automação.
+- Referência editorial do Behance adaptada à paleta real do sistema: petróleo, grafite e cinza frio. IBM Plex Sans incluída localmente com licença OFL. Semáforo usado apenas para conformidade.
+- Demonstração interativa com Dashboard, Radar, Perfil e filtros; dados inteiramente fictícios, identificados como composição demonstrativa. Arquitetura explorável e decisões técnicas expansíveis. Sem conexão ao Supabase.
+- Entregues `GIRO-Portfolio-Full-Stack.pdf` (8 páginas), capa e capturas desktop/mobile em `assets/mockups/`. Botões de impressão preservam o estado das abas e dos detalhes.
+- Abertura direta do HTML ou `node portfolio-case/serve.mjs` (loopback, porta 4173). README atualizado; decisões e verificação em `09-portfolio-implementation.md`.
+- Verificado: `node portfolio-case/scripts/verify.mjs --artifacts` com 12 verificações aprovadas + PDF de 8 páginas. Chromium em 1440/768/390/360px, teclado, movimento reduzido, sem JS, fontes locais, ausência de requests externos e abertura direta do arquivo. PDF renderizado e revisado; servidor respondeu HTTP 200; sintaxe JS validada.
+- Preservadas alterações preexistentes e documentos 01–08. Sem alteração do app, banco, dependências ou lockfile; sem commit, push ou publicação externa.
+- Pendências: validar outros navegadores/aparelho físico se necessário; futuras capturas reais só em base fictícia separada. Métricas de adoção, direitos do logotipo e autorizações de marcas externas continuam não verificados e não foram alegados na apresentação.
+
+## Publicação do GIRO no Behance — preparação em 19/11/2026 (Codex)
+
+- Solicitação explícita atual: publicar o portfólio no Behance já aberto no Google Chrome. A publicação está autorizada; não pedir novamente autorização para publicar este case.
+- Chrome acessível pela interface de acessibilidade do Windows. A aba original contém outro projeto em edição; preservá-la. Foi aberta uma aba separada com o editor vazio do Behance para o GIRO; nada foi enviado, salvo ou publicado nela ainda.
+- Criado `portfolio-case/scripts/export-behance.mjs`: exporta 8 pranchas em PNG de 1600px, capa específica 808x632 e metadados em `assets/behance/publicacao.json`. Fonte: apresentação já concluída, mantendo paleta e dados fictícios. README atualizado.
+- Verificado: exportação executada; quantidade, integridade e dimensões dos PNGs conferidas; capa e engenharia revisadas visualmente. Elementos de navegação fixa removidos da exportação.
+- Durante a tarefa, houve aviso de outro agente utilizando o Chrome. Interação com o navegador interrompida para não disputar foco, cliques ou formulários. Aguardar aviso de que o Chrome está livre antes de retomar o upload e a publicação. Não há URL pública do GIRO ainda.
+
+## Behance: case do GIRO publicado — 23/11/2026 (Claude)
+
+- Matheus publicou manualmente o case: https://www.behance.net/gallery/258898485/GIRO-Saude-do-Trabalho-e-Gestao-de-Requisitos
+- Origem: as 8 pranchas e a capa de `portfolio-case/assets/behance/`, com título, descrição e metadados de `publicacao.json`. A automação pelo Chrome não foi possível (Chrome fechado, sem ferramenta de navegador na sessão); o upload foi feito por Matheus com passo a passo.
+- Preparação do Codex em 19/11 concluída: não há mais publicação pendente.
+- Não verificado por mim: o resultado final na página (ordem das imagens, capa, tags). Continuam pendentes as autorizações para citar Engelmig, CEMIG e GESET, os direitos do logotipo e as métricas de adoção. O case não alega nada disso.
+- Sem commit.

@@ -1,0 +1,40 @@
+{
+    "titulo":  "GIRO — Saúde do Trabalho e Gestão de Requisitos",
+    "descricao":  "GIRO é uma aplicação web para gestão de requisitos ocupacionais. Este case apresenta o desenvolvimento de ponta a ponta: entendimento do processo, interface, regras de negócio no PostgreSQL, controle de acesso, integrações e automações. Next.js, React, TypeScript e Supabase conectam o vencimento de cada exame a uma tarefa com responsável, etapa e prazo. As interfaces desta apresentação são composições demonstrativas com dados fictícios, baseadas nos fluxos implementados. Não são capturas do ambiente de produção.",
+    "categorias":  [
+                       "Programação",
+                       "Interface e exp. do usuário",
+                       "Web design"
+                   ],
+    "tags":  [
+                 "Full Stack Development",
+                 "Web Development",
+                 "Next.js",
+                 "React",
+                 "TypeScript",
+                 "PostgreSQL",
+                 "Supabase",
+                 "Dashboard",
+                 "Product Design",
+                 "Software Engineering"
+             ],
+    "ferramentas":  [
+                        "Next.js",
+                        "React",
+                        "TypeScript",
+                        "PostgreSQL",
+                        "Supabase",
+                        "Vercel"
+                    ],
+    "imagens":  [
+                    "01-abertura.png",
+                    "02-contexto.png",
+                    "03-produto.png",
+                    "04-engenharia.png",
+                    "05-processo.png",
+                    "06-identidade.png",
+                    "07-entregas.png",
+                    "08-encerramento.png"
+                ],
+    "capa":  "capa-behance.png"
+}
