@@ -26,6 +26,7 @@
     "teste:permissoes": "node scripts/teste-permissoes.mjs",
     "teste:semaforo": "node scripts/teste-semaforo.mjs",
     "teste:geset": "node scripts/teste-geset.mjs",
+    "teste:acompanhamento": "node scripts/teste-acompanhamento.mjs",
     "teste:neo-sync": "node scripts/teste-neo-sincronizacao.mjs",
     "teste:neo-cliente": "node --experimental-strip-types scripts/teste-neo-cliente.mjs",
     "teste:neo-sincronizar": "node --experimental-strip-types scripts/teste-neo-sincronizar.mjs",
