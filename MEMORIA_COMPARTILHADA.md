@@ -1357,3 +1357,22 @@ escolheu testar duas medidas baratas primeiro:
 - **Verificações de 04/12 (Tarefa 9, passos 1–5):** `typecheck` sem erros; os 19 `teste:*` puros passam; de banco: `teste:acompanhamento` 132/0, `teste:permissoes` 67/0, `teste:semaforo` 16/0, `teste:geset` 34/0, sem resíduo; `teste:neo-sync` 93 passam e **2 falham, as mesmas que já falham na `main`** ("operador lê supervisor_apelidos" e "a aplicação manual grava origem e o usuário recebido") — não corrigidas. `npm run build` passa, mas só com `NEXT_FONT_GOOGLE_MOCKED_RESPONSES` apontando para um mock da IBM Plex Sans: o Google Fonts passou a servir URLs `/l/font?kit=...` sem extensão e o `next/font` 15.5.23 quebra (`Cannot read properties of null`); é problema de ambiente/versão do Next, não da branch (afeta qualquer build hoje; o Vercel precisa ser conferido no deploy). `npm run lint` fica n/a: o `next lint` abre configuração interativa do ESLint e o repositório não tem config. e2e (`test:e2e`, 15 testes, só rotas sem sessão, somente leitura): 15 passam, nenhum ajuste necessário. `virada-acompanhamento.mjs --simular` no banco real: 1 perfil `qsms` ativo a desativar, 1 admin ativo, 94 itens em aberto (previsto 92, agendado 1, enviado_clinica 1), 0 itens nas etapas que a 0028 converte (`data_solicitada`, `data_proposta`) — a conversão não deve mexer em nenhum item hoje.
 - **Passo 6 (navegador com Matheus) e passo 7 (virada) pendentes, só no dia combinado e com autorização de Matheus na hora.** Checklist da virada: (1) backup do banco (Matheus); (2) `npm run db:push -- --only 0028`, com as contagens da conversão no log (`0028 conversão — antes/depois`); (3) `node scripts/virada-acompanhamento.mjs --simular` e, se bater, `node scripts/virada-acompanhamento.mjs` (pede `CONFIRMO`; recusa se a 0028 não estiver aplicada ou se não houver admin ativo); (4) `git push` (a Vercel publica); (5) configurar o e-mail do QSMS em Administração -> Configurações; (6) conferir o fluxo completo no navegador com um colaborador de teste; (7) conferir que a próxima execução do cron responde `desativado`.
 - **Pendências conhecidas:** (a) vincular os supervisores às suas equipes (a Adriana é `supervisor` sem equipe; a constraint de vínculo caiu na 0028); (b) e-mail semanal novo aos supervisores (hoje o cron está desligado; o código antigo fica para eventual reativação); (c) `teste:neo-sync` com as 2 falhas antigas acima; (d) `npm run lint` sem configuração de ESLint (decidir se vale criar); (e) a ausência do colaborador (tabela `ausencias`) não é barrada no banco ao agendar, só avisada na tela; (f) a conversão preserva o `etapa_desde` antigo mas recalcula o SLA, então "Parado há" pode passar do SLA sem o item aparecer como atrasado; (g) build local depende do mock de fontes acima enquanto o `next/font` não for atualizado.
+- **04/12/2026 (Claude) — revisão final da branch inteira:** sem achados críticos. As correções vieram em `d50a4f9`:
+  - "Enviar data ao QSMS" vem preenchido com a data proposta (para os itens convertidos).
+  - Só o **admin** exclui supervisor, tanto na política RLS de delete quanto em `excluirSupervisor`. Inserir, editar e o fluxo de vínculo seguem com o operador, conforme a spec §5.
+  - O `db:push` agora mostra no console os `raise notice` (as contagens da conversão).
+  - A conferência só reposiciona o vencimento quando o evento é apto.
+  - `fn_enviar_data_qsms` aceita `data_solicitada`.
+  - A ficha não mostra mais "Informar os dados ao supervisor"; `components/formulario-cemig.tsx` foi removido e a RPC ficou.
+  - As mensagens de erro passaram a dizer "Apenas a operação…".
+
+  Testes depois das correções: `typecheck` sem erros; `teste:acompanhamento` 135/0; `teste:permissoes` 70/0; `teste:semaforo` 16/0; `teste:geset` 34/0.
+
+  Para Matheus decidir: a faixa "para agir" (`FAIXA_PARA_AGIR` em `lib/acoes-etapa.ts`) segue o plano, que tem todo `data_proposta` e "Agendados" e não tem GESET; a spec §10 dizia "aguardando QSMS (atrasados)", "exame feito sem ASO" e "falta lançar no GESET".
+
+  Cuidado: até a virada, os testes de banco carregam a 0028 na transação e seguram locks exclusivos em `itens_pendencia`/`perfis` durante a execução; rodar fora do horário de uso.
+
+  Sobras cosméticas:
+  - código morto (actions antigas em `app/(app)/qsms/acoes.ts`, `registrarComunicacaoCemig`, `agruparPorColaborador`);
+  - o texto "Concluído pela conferência de ASO." também aparece no item do próximo ciclo;
+  - o botão "Cobrar QSMS" se repete em cada linha do mesmo colaborador.
