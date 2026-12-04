@@ -23,6 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
+import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -406,6 +407,14 @@ async function main() {
 
   await client.query("begin");
   try {
+    // Só existe o banco de produção e a 0028 só é aplicada na virada: ela vale
+    // dentro desta transação (desfeita no rollback) se o banco ainda não a tem.
+    await aplicarSePendente(
+      client,
+      "0028_acompanhamento.sql",
+      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+    );
+
     const c = await cenario();
     const paraDataProposta = () =>
       client.query(
@@ -443,7 +452,8 @@ async function main() {
           // fn_registrar_resultado, com o ASO); aqui vale qualquer outro desfecho.
           (await tentar(`select fn_registrar_desfecho($1, 'incompleto', null)`, [c.itemB]));
         const e = await etapa(c.itemB);
-        if (!falha && e === "data_solicitada") {
+        // 0028: o desfecho incompleto volta a combinar data (previsto).
+        if (!falha && e === "previsto") {
           ok("supervisor A pode agendar, enviar à clínica e registrar desfecho em item da equipe B");
         } else {
           erro("supervisor A pode agendar, enviar à clínica e registrar desfecho em item da equipe B", falha ?? `etapa ${e}`);
@@ -868,10 +878,10 @@ async function main() {
                                     resultado: null, documentoUrl: null });
         const e = await etapa(c.itemB);
         const n = await eventosDoA();
-        if (!r.falha && r.id === null && e === "data_solicitada" && n === 0) {
-          ok("faltou volta o item para data_solicitada sem exigir documento");
+        if (!r.falha && r.id === null && e === "previsto" && n === 0) {
+          ok("faltou volta o item para previsto sem exigir documento");
         } else {
-          erro("faltou volta o item para data_solicitada sem exigir documento",
+          erro("faltou volta o item para previsto sem exigir documento",
             JSON.stringify({ falha: r.falha, id: r.id, etapa: e, eventos: n }));
         }
       },
@@ -919,8 +929,9 @@ async function main() {
           `select dono from vw_itens_abertos where item_id = $1`,
           [c.itemB]
         );
-        if (rows[0]?.dono === "supervisor") ok("item em enviado_clinica fica com o supervisor em vw_itens_abertos");
-        else erro("item em enviado_clinica fica com o supervisor em vw_itens_abertos", `dono ${rows[0]?.dono}`);
+        // 0028: toda etapa aberta é do operador (QSMS deixou de ser dono de etapa).
+        if (rows[0]?.dono === "operador") ok("item em enviado_clinica fica com o operador em vw_itens_abertos");
+        else erro("item em enviado_clinica fica com o operador em vw_itens_abertos", `dono ${rows[0]?.dono}`);
       },
       paraEnviadoClinica
     );
@@ -1226,7 +1237,7 @@ async function main() {
         const e1 = await etapa(c.itemB);
         const faltou = await rpc(`select fn_registrar_desfecho($1, 'faltou', null)`, [c.itemB]);
         const e2 = await etapa(c.itemB);
-        if (recusadaPorRegra(apto) && e1 === "enviado_clinica" && !faltou.falha && e2 === "data_solicitada") {
+        if (recusadaPorRegra(apto) && e1 === "enviado_clinica" && !faltou.falha && e2 === "previsto") {
           ok("fn_registrar_desfecho recusa fez_apto; os outros desfechos continuam");
         } else {
           erro("fn_registrar_desfecho recusa fez_apto; os outros desfechos continuam",
@@ -1246,7 +1257,7 @@ async function main() {
           const faltou = await rpc(`select fn_registrar_comparecimento($1, false, 'teste')`, [c.itemB]);
           const e2 = await etapa(c.itemB);
           if (recusadaPorRegra(veio) && recusadaPorRegra(nulo) && e1 === etapaInicial
-              && !faltou.falha && e2 === "data_solicitada") {
+              && !faltou.falha && e2 === "previsto") {
             ok(`fn_registrar_comparecimento em ${etapaInicial}: compareceu (true) falha, faltou (false) passa`);
           } else {
             erro(`fn_registrar_comparecimento em ${etapaInicial}: compareceu (true) falha, faltou (false) passa`,

@@ -18,6 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
+import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -44,6 +45,8 @@ const OBSERVACAO = "teste de geset";
 const COLUNAS_VIEW = [
   "evento_id", "colaborador_id", "matricula", "nome", "cargo", "requisito",
   "data_documento", "data_vencimento", "dias_restantes", "foto_url", "supervisor_nome",
+  // 0028: última cobrança ao QSMS e dias desde a conclusão (sempre no fim)
+  "geset_cobrado_em", "dias_desde_conclusao",
 ];
 
 let sp = 0;
@@ -127,6 +130,14 @@ async function main() {
 
   await client.query("begin");
   try {
+    // Só existe o banco de produção e a 0028 só é aplicada na virada: ela vale
+    // dentro desta transação (desfeita no rollback) se o banco ainda não a tem.
+    await aplicarSePendente(
+      client,
+      "0028_acompanhamento.sql",
+      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+    );
+
     const { rows: tipos } = await client.query(
       `select id, nome, periodicidade_meses from tipos_requisito
         where nome in ('ASO Periódico', 'Avaliação Psicossocial (AVP)')`

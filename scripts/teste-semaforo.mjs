@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
+import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -76,6 +77,14 @@ async function main() {
 
   await client.query("begin");
   try {
+    // Só existe o banco de produção e a 0028 só é aplicada na virada: ela vale
+    // dentro desta transação (desfeita no rollback) se o banco ainda não a tem.
+    await aplicarSePendente(
+      client,
+      "0028_acompanhamento.sql",
+      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+    );
+
     const { rows: tipo } = await client.query(
       `select id, periodicidade_meses from tipos_requisito where nome = 'ASO Periódico'`
     );

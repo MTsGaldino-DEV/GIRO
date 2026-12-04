@@ -107,6 +107,45 @@ async function main() {
   let carregou = false;
   await client.query("begin");
   try {
+    const { rows: tipos } = await client.query(
+      `select id, nome from tipos_requisito
+        where nome in ('ASO Periódico', 'Avaliação Psicossocial (AVP)')`
+    );
+    const aso = tipos.find((t) => t.nome === "ASO Periódico");
+    const avp = tipos.find((t) => t.nome === "Avaliação Psicossocial (AVP)");
+    if (!aso || !avp) throw new Error("tipos ASO/AVP não encontrados");
+
+    // ---- fixtures da conversão (Tarefa 3) ------------------------------------
+    // A conversão dos itens em andamento roda no carregamento da 0028. Para
+    // testá-la, os itens em data_solicitada e data_proposta, com etapa_desde
+    // antigo, precisam existir ANTES de a migration ser carregada. O insert usa
+    // só códigos que o check antigo e o novo aceitam. (O trigger grava etapa_desde
+    // = now() no insert, então o valor antigo vem de um update que não muda a etapa.)
+    const preCol = async (matricula) => (await client.query(
+      `insert into colaboradores (matricula, nome, cargo, situacao, ativo)
+       values ($1, 'TESTE ACOMPANHAMENTO', 'Cargo Teste', 'trabalhando', true) returning id`,
+      [matricula]
+    )).rows[0].id;
+    const cConvSol = await preCol(999515);
+    const cConvProp = await preCol(999516);
+    const itemConv = async (colabId, etapa, comLiberacao) => (await client.query(
+      `insert into itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa,
+                                    data_liberacao_proposta)
+       values ($1, $2, public.hoje() + 30, $3, case when $4::boolean then public.hoje() + 5 end)
+       returning id`,
+      [colabId, aso.id, etapa, comLiberacao]
+    )).rows[0].id;
+    const convSol = await itemConv(cConvSol, "data_solicitada", false);
+    const convProp = await itemConv(cConvProp, "data_proposta", true);
+    await client.query(
+      `update itens_pendencia set etapa_desde = now() - interval '20 days' where id = any($1)`,
+      [[convSol, convProp]]
+    );
+    const { rows: [desdeAntes] } = await client.query(
+      `select (select etapa_desde from itens_pendencia where id = $1) as sol,
+              (select etapa_desde from itens_pendencia where id = $2) as prop`, [convSol, convProp]
+    );
+
     carregou = await aplicarSePendente(
       client,
       "0028_acompanhamento.sql",
@@ -117,14 +156,6 @@ async function main() {
         ? "0028 carregada dentro da transação (será desfeita no rollback).\n"
         : "0028 já está aplicada no banco.\n"
     );
-
-    const { rows: tipos } = await client.query(
-      `select id, nome from tipos_requisito
-        where nome in ('ASO Periódico', 'Avaliação Psicossocial (AVP)')`
-    );
-    const aso = tipos.find((t) => t.nome === "ASO Periódico");
-    const avp = tipos.find((t) => t.nome === "Avaliação Psicossocial (AVP)");
-    if (!aso || !avp) throw new Error("tipos ASO/AVP não encontrados");
 
     // ---- cenário -----------------------------------------------------------
     const colab = async (matricula) => {
@@ -716,7 +747,303 @@ async function main() {
     confere(!auxiliar.anon && !auxiliar.auth,
       "fn_travar_lote_itens é de uso interno: ninguém a executa direto", JSON.stringify(auxiliar));
 
-    // ---- Tarefa 3 acrescenta casos aqui ------------------------------------
+    // ---- datas que já passaram (extras da Tarefa 3) --------------------------
+    console.log("\nDatas que já passaram");
+    // Dentro de `sessao` (papel authenticated), prepara fixtures que o app não escreve direto.
+    const comoPostgres = async (fn) => {
+      await client.query("reset role");
+      try { return await fn(); } finally { await client.query("set local role authenticated"); }
+    };
+    const MSG_PASSOU = "A data já passou. Registre 'sem data' e envie nova data ao QSMS.";
+    const cP = await colab(999514);
+    const asoP = await item(cP, aso, "data_proposta");
+    const cQ = await colab(999517);
+    const asoQ = await item(cQ, aso, "confirmando_supervisor");
+    await client.query(
+      `update itens_pendencia set data_liberacao_proposta = public.hoje() - 1 where id = $1`, [asoP]
+    );
+    await client.query(
+      `update itens_pendencia set data_sugerida_qsms = public.hoje() - 1 where id = $1`, [asoQ]
+    );
+
+    await sessao(uidSup, async () => {
+      const nHist = (await historico(asoP)).length;
+      const e = await tentar(`select public.fn_registrar_resposta_qsms($1::uuid[], 'aceitou')`, [[asoP]]);
+      const apos = await estado(asoP);
+      confere(e && e.mensagem.includes(MSG_PASSOU) && e.codigo === "23514",
+        "aceitou com data passada recusado: a mensagem manda registrar 'sem data'", e ? `${e.codigo} ${e.mensagem}` : "passou");
+      confere(apos.etapa === "data_proposta" && apos.agendada === null && (await historico(asoP)).length === nHist,
+        "aceitou com data passada recusado: nada é gravado", JSON.stringify(apos));
+      await responder([asoP], "sem_data");
+      confere((await estado(asoP)).etapa === "previsto",
+        "aceitou com data passada: 'sem data' continua sendo a saída");
+    });
+
+    await sessao(uidSup, async () => {
+      const nHist = (await historico(asoQ)).length;
+      const e = await tentar(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoQ]]);
+      const apos = await estado(asoQ);
+      confere(e && e.mensagem.includes(MSG_PASSOU) && e.codigo === "23514",
+        "supervisor aceitou com data passada recusado", e ? `${e.codigo} ${e.mensagem}` : "passou");
+      confere(apos.etapa === "confirmando_supervisor" && apos.agendada === null
+        && apos.sugerida === dt.ontem && (await historico(asoQ)).length === nHist,
+        "supervisor aceitou com data passada recusado: nada é gravado", JSON.stringify(apos));
+    });
+
+    await sessao(uidSup, async () => {
+      // data de hoje ainda é aceita, e supervisor aceitou limpa a sugestão
+      await comoPostgres(() => client.query(
+        `update itens_pendencia set data_sugerida_qsms = public.hoje() where id = $1`, [asoQ]
+      ));
+      await client.query(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoQ]]);
+      const a = await estado(asoQ);
+      confere(a.etapa === "agendado" && a.agendada !== null && a.sugerida === null,
+        "supervisor aceitou: data de hoje é aceita e data_sugerida_qsms é limpa", JSON.stringify(a));
+    });
+
+    // ---- comparecimento (extra da Tarefa 3) ---------------------------------
+    console.log("\nComparecimento");
+    const cR = await colab(999513);
+    const asoR = await item(cR, aso, "agendado");
+    await sessao(uidSup, async () => {
+      await client.query(`select public.fn_registrar_comparecimento($1, false)`, [asoR]);
+      const r = await estado(asoR);
+      confere(r.etapa === "previsto" && r.agendada === null && r.liberacao === null,
+        "comparecimento faltou volta a combinar data: agendado → previsto", JSON.stringify(r));
+    });
+    await sessao(uidSup, async () => {
+      await comoPostgres(() => client.query(`update itens_pendencia set etapa = 'enviado_clinica' where id = $1`, [asoR]));
+      await client.query(`select public.fn_registrar_comparecimento($1, false)`, [asoR]);
+      confere((await estado(asoR)).etapa === "previsto",
+        "comparecimento faltou volta a combinar data: enviado_clinica → previsto");
+    });
+
+    // ---- conferência de ASO (Tarefa 3) --------------------------------------
+    console.log("\nConferência de ASO");
+    const arquivo = async (colabId, hash) => (await client.query(
+      `insert into aso_arquivos (colaborador_id, arquivo_origem, nome_arquivo, tamanho_bytes,
+                                 hash_sha256, storage_path, situacao)
+       values ($1, 'Teste/aso.pdf', 'aso.pdf', 10, $2, $3, 'pendente') returning id`,
+      [colabId, hash, `${colabId}/conferencia/${hash}.pdf`]
+    )).rows[0].id;
+    const conferir = (arq, data, resultado = "apto") =>
+      client.query(`select public.fn_confirmar_aso_conferencia($1, $2::date, $3) as evento`, [arq, data, resultado]);
+    const itensDe = async (colabId, tipo) => (await client.query(
+      `select id, etapa, desfecho, compareceu, evento_id, data_vencimento::text as venc
+         from itens_pendencia where colaborador_id = $1 and tipo_requisito_id = $2 order by criado_em, id`,
+      [colabId, tipo.id]
+    )).rows;
+    const periodAso = (await client.query(
+      `select periodicidade_meses as p from tipos_requisito where id = $1`, [aso.id]
+    )).rows[0].p;
+
+    // conferência conclui o item (e não toca o irmão)
+    const cG = await colab(999508);
+    const asoG = await item(cG, aso, "agendado");
+    const avpG = await item(cG, avp, "agendado");
+    const arqG = await arquivo(cG, "hash-acomp-g");
+    const dtG = await client.query(`select (public.hoje() - 1)::text as d`);
+    const ontemG = dtG.rows[0].d;
+    let eventoG = null;
+    await sessao(uidSup, async () => {
+      const { rows: [r] } = await conferir(arqG, ontemG);
+      eventoG = r.evento;
+      const itens = await itensDe(cG, aso);
+      const concluido = itens.find((x) => x.id === asoG);
+      const proximo = itens.find((x) => x.id !== asoG);
+      confere(concluido && concluido.etapa === "concluido" && concluido.evento_id === eventoG
+        && concluido.desfecho === "fez_apto" && concluido.compareceu === true,
+        "conferência conclui o item: concluido com evento_id, desfecho fez_apto e compareceu", JSON.stringify(concluido));
+      const { rows: [esperado] } = await client.query(
+        `select (($1::date + ($2 || ' months')::interval)::date)::text as v`, [ontemG, periodAso]
+      );
+      confere(proximo && proximo.etapa === "previsto" && proximo.venc === esperado.v,
+        "conferência conclui o item: próximo ciclo abre em previsto com vencimento = data + periodicidade",
+        JSON.stringify({ proximo, esperado: esperado.v }));
+      const hc = (await historico(asoG)).find((x) => x.etapa_para === "concluido");
+      confere(hc && hc.etapa_de === "agendado" && hc.observacao === "Concluído pela conferência de ASO.",
+        "conferência conclui o item: histórico \"Concluído pela conferência de ASO.\"", JSON.stringify(hc));
+      const irmao = await estado(avpG);
+      confere(irmao.etapa === "agendado", "conferência conclui o item: a AVP irmã não é tocada", irmao.etapa);
+      const { rows: [arq] } = await client.query(`select situacao, evento_id from aso_arquivos where id = $1`, [arqG]);
+      confere(arq.situacao === "resolvido" && arq.evento_id === eventoG, "conferência conclui o item: arquivo resolvido");
+      const { rows: [ev] } = await client.query(
+        `select documento_url from eventos_requisito where id = $1`, [eventoG]
+      );
+      confere(ev.documento_url === `${cG}/conferencia/hash-acomp-g.pdf`,
+        "conferência conclui o item: o evento tem o ASO anexado (regra da 0021)", ev.documento_url);
+    });
+
+    // conclui também a partir de outras etapas abertas
+    for (const etapa of ["previsto", "data_proposta", "confirmando_supervisor", "inapto_em_tratativa", "tratativa_com_qsms"]) {
+      await sessao(uidSup, async () => {
+        const { novo, arq } = await comoPostgres(async () => {
+          await client.query(`update itens_pendencia set etapa = 'cancelado' where id = $1`, [asoG]);
+          return {
+            novo: await item(cG, aso, etapa),
+            arq: await arquivo(cG, `hash-acomp-g-${etapa}`),
+          };
+        });
+        await conferir(arq, ontemG);
+        const x = (await itensDe(cG, aso)).find((i) => i.id === novo);
+        confere(x.etapa === "concluido" && x.evento_id !== null,
+          `conferência conclui o item que estava em ${etapa}`, JSON.stringify(x));
+      });
+    }
+
+    // ASO mais antigo que o atual não conclui
+    const cI = await colab(999509);
+    const asoI = await item(cI, aso, "agendado");
+    await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url)
+       values ($1, $2, public.hoje() - 10, 'apto', 'acomp/previo.pdf')`, [cI, aso.id]
+    );
+    const arqI = await arquivo(cI, "hash-acomp-i");
+    await sessao(uidSup, async () => {
+      const { rows: [dI] } = await client.query(`select (public.hoje() - 60)::text as d`);
+      await conferir(arqI, dI.d);
+      const x = (await itensDe(cI, aso)).find((i) => i.id === asoI);
+      const { rows: [ev] } = await client.query(
+        `select count(*)::int as n from eventos_requisito
+          where colaborador_id = $1 and tipo_requisito_id = $2 and data_documento = $3::date`, [cI, aso.id, dI.d]
+      );
+      confere(x.etapa === "agendado" && x.evento_id === null,
+        "conferência de ASO antigo não conclui: o item segue na etapa em que estava", JSON.stringify(x));
+      confere(ev.n === 1, "conferência de ASO antigo não conclui: o evento é gravado como hoje", `n = ${ev.n}`);
+    });
+
+    // colaborador sem item aberto
+    const cJ = await colab(999510);
+    const arqJ = await arquivo(cJ, "hash-acomp-j");
+    await sessao(uidSup, async () => {
+      const r = await tentar(`select public.fn_confirmar_aso_conferencia($1, public.hoje() - 1, 'apto')`, [arqJ]);
+      const { rows: [ev] } = await client.query(
+        `select count(*)::int as n from eventos_requisito where colaborador_id = $1`, [cJ]
+      );
+      confere(!r && ev.n === 1, "conferência sem item aberto: grava o evento e não dá erro", r?.mensagem ?? `eventos = ${ev.n}`);
+    });
+
+    // inapto: o item aberto vai para inapto_em_tratativa
+    const cK = await colab(999511);
+    const asoK = await item(cK, aso, "data_proposta");
+    const arqK = await arquivo(cK, "hash-acomp-k");
+    await sessao(uidSup, async () => {
+      await conferir(arqK, ontemG, "inapto");
+      const x = (await itensDe(cK, aso)).find((i) => i.id === asoK);
+      const hk = (await historico(asoK)).find((h) => h.etapa_para === "inapto_em_tratativa");
+      confere(x.etapa === "inapto_em_tratativa" && x.evento_id === null && hk && hk.etapa_de === "data_proposta",
+        "conferência inapto: item em data_proposta → inapto_em_tratativa (sem concluir)", JSON.stringify({ x, hk }));
+    });
+    await sessao(uidSup, async () => {
+      const outra = await comoPostgres(async () => {
+        await client.query(`update itens_pendencia set etapa = 'previsto' where id = $1`, [asoK]);
+        return arquivo(cK, "hash-acomp-k2");
+      });
+      await conferir(outra, ontemG, "inapto");
+      confere((await estado(asoK)).etapa === "inapto_em_tratativa", "conferência inapto: item em previsto → inapto_em_tratativa");
+    });
+    await sessao(uidSup, async () => {
+      const outra = await comoPostgres(async () => {
+        await client.query(`update itens_pendencia set etapa = 'inapto_em_tratativa' where id = $1`, [asoK]);
+        return arquivo(cK, "hash-acomp-k3");
+      });
+      await client.query(`select public.fn_enviar_tratativa_qsms($1, 'Tratativa em andamento.')`, [asoK]);
+      await conferir(outra, ontemG, "inapto");
+      confere((await estado(asoK)).etapa === "tratativa_com_qsms",
+        "conferência inapto: item que já está na tratativa não muda");
+    });
+
+    // permissão
+    const arqPerm = await arquivo(cG, "hash-acomp-perm");
+    await sessao(uidSemPerfil, async () => {
+      const e = await tentar(`select public.fn_confirmar_aso_conferencia($1, public.hoje() - 1, 'apto')`, [arqPerm]);
+      confere(e?.codigo === "42501", "conferência: usuário sem perfil continua recusado",
+        e ? `${e.codigo} ${e.mensagem}` : "passou");
+    });
+
+    // ---- cobrança do GESET (Tarefa 3) ---------------------------------------
+    console.log("\nCobrança do GESET");
+    const cL = await colab(999512);
+    const evApto = (await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url)
+       values ($1, $2, public.hoje() - 5, 'apto', 'acomp/geset.pdf') returning id`, [cL, aso.id]
+    )).rows[0].id;
+    const evInapto = (await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url)
+       values ($1, $2, public.hoje() - 4, 'inapto', 'acomp/geset-inapto.pdf') returning id`, [cL, avp.id]
+    )).rows[0].id;
+    const evLancado = (await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url,
+                                      geset_lancado_em)
+       values ($1, $2, public.hoje() - 3, 'apto', 'acomp/geset-lancado.pdf', now()) returning id`, [cG, avp.id]
+    )).rows[0].id;
+    const { rows: colsGeset } = await client.query(
+      `select column_name from information_schema.columns
+        where table_schema = 'public' and table_name = 'vw_pendencias_geset' order by ordinal_position`
+    );
+    const nomesGeset = colsGeset.map((c) => c.column_name);
+    confere(nomesGeset.slice(-2).join() === "geset_cobrado_em,dias_desde_conclusao" && nomesGeset.length === 13,
+      "vw_pendencias_geset: geset_cobrado_em e dias_desde_conclusao são as duas últimas colunas", nomesGeset.join());
+    await sessao(uidSup, async () => {
+      await client.query(`select public.fn_registrar_cobranca_geset($1::uuid[])`, [[evApto, evInapto, evLancado]]);
+      await client.query("reset role"); // a leitura da view abaixo não depende da equipe do supervisor
+      const { rows: [v] } = await client.query(
+        `select geset_cobrado_em, dias_desde_conclusao from vw_pendencias_geset where evento_id = $1`, [evApto]
+      );
+      confere(v && v.geset_cobrado_em !== null && v.dias_desde_conclusao === 0,
+        "cobrança GESET: vw_pendencias_geset.geset_cobrado_em preenchida e dias_desde_conclusao = 0", JSON.stringify(v));
+      const { rows: outros } = await client.query(
+        `select id, geset_cobrado_em from eventos_requisito where id = any($1)`, [[evInapto, evLancado]]
+      );
+      confere(outros.every((o) => o.geset_cobrado_em === null),
+        "cobrança GESET: inapto e já lançado são ignorados", JSON.stringify(outros));
+    });
+    await sessao(uidSup, async () => {
+      await client.query("reset role");
+      await client.query(`update eventos_requisito set criado_em = now() - interval '10 days' where id = $1`, [evApto]);
+      const { rows: [v] } = await client.query(
+        `select dias_desde_conclusao from vw_pendencias_geset where evento_id = $1`, [evApto]
+      );
+      // hoje() é a data de São Paulo e criado_em::date é a data no fuso da sessão: até 1 dia de diferença
+      confere(v && v.dias_desde_conclusao >= 9 && v.dias_desde_conclusao <= 10,
+        "vw_pendencias_geset: dias_desde_conclusao conta desde a criação do evento", JSON.stringify(v));
+    });
+    await sessao(uidSemPerfil, async () => {
+      const e = await tentar(`select public.fn_registrar_cobranca_geset($1::uuid[])`, [[evApto]]);
+      confere(e?.codigo === "42501", "cobrança GESET: usuário sem perfil recusado", e ? `${e.codigo} ${e.mensagem}` : "passou");
+    });
+    const { rows: [gcob] } = await client.query(
+      `select has_function_privilege('anon', 'public.fn_registrar_cobranca_geset(uuid[])', 'execute') as anon,
+              has_function_privilege('authenticated', 'public.fn_registrar_cobranca_geset(uuid[])', 'execute') as auth,
+              (select prosecdef from pg_proc where oid = 'public.fn_registrar_cobranca_geset(uuid[])'::regprocedure) as definer`
+    );
+    confere(!gcob.anon && gcob.auth && gcob.definer,
+      "fn_registrar_cobranca_geset: security definer, authenticated executa e anon não", JSON.stringify(gcob));
+
+    // ---- conversão dos itens em andamento (Tarefa 3) ------------------------
+    console.log("\nConversão");
+    if (!carregou) {
+      console.log("  pulado (0028 já aplicada)");
+    } else {
+      const sol = await estado(convSol);
+      const prop = await estado(convProp);
+      confere(sol.etapa === "previsto" && prop.etapa === "previsto",
+        "conversão: data_solicitada e data_proposta viram previsto", JSON.stringify([sol.etapa, prop.etapa]));
+      confere(prop.liberacao !== null, "conversão: data_proposta mantém data_liberacao_proposta", JSON.stringify(prop));
+      confere(sol.etapa_desde.getTime() === desdeAntes.sol.getTime() && prop.etapa_desde.getTime() === desdeAntes.prop.getTime(),
+        "conversão preserva etapa_desde: o \"Parado há\" não zera na virada",
+        JSON.stringify({ antes: desdeAntes, sol: sol.etapa_desde, prop: prop.etapa_desde }));
+      for (const [id, de] of [[convSol, "data_solicitada"], [convProp, "data_proposta"]]) {
+        const h = (await historico(id)).find((x) => x.etapa_de === de && x.etapa_para === "previsto");
+        confere(h && h.observacao.includes("Conversão para o fluxo de acompanhamento"),
+          `conversão: histórico "Conversão para o fluxo de acompanhamento" (${de})`, JSON.stringify(h));
+      }
+      const { rows: [sla] } = await client.query(
+        `select sla_vence_em > now() as futuro from itens_pendencia where id = $1`, [convSol]
+      );
+      confere(sla.futuro === true, "conversão: o SLA é o de previsto (7 dias)");
+    }
+
   } finally {
     await client.query("rollback");
     await limpar();

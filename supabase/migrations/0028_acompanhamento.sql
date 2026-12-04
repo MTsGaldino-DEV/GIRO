@@ -11,8 +11,9 @@
 --   1. Base: etapas, transições, SLA em dias úteis, perfis, configurações e a
 --      coluna `dono` da vw_itens_abertos.
 --   2. RPCs do fluxo de acompanhamento (todas com fn_e_operador()).
---   3. Conferência de ASO que conclui o item e conversão dos itens em andamento.
---   4. Permissões que passam de fn_e_qsms() para fn_e_operador().
+--   3. Conferência de ASO que conclui o item, comparecimento (falta volta a
+--      `previsto`) e cobrança do GESET.
+--   4. Revisão de fn_e_qsms() e conversão dos itens em andamento (por último).
 --
 -- Decisões desta seção (1):
 --   - Etapas novas: `confirmando_supervisor` e `tratativa_com_qsms`. Os códigos
@@ -598,6 +599,13 @@ begin
         raise exception 'O item não tem data enviada ao QSMS.' using errcode = 'check_violation';
       end if;
 
+      -- A data enviada pode ter passado enquanto o QSMS não respondia. Recusa antes
+      -- de gravar qualquer coisa: a saída é "sem data" e uma nova data ao QSMS.
+      if v_item.data_liberacao_proposta < public.hoje() then
+        raise exception 'A data já passou. Registre ''sem data'' e envie nova data ao QSMS.'
+          using errcode = 'check_violation';
+      end if;
+
       perform set_config('giro.observacao',
         'QSMS aceitou a data ' || to_char(v_item.data_liberacao_proposta, 'DD/MM/YYYY') || '.' || v_extra, true);
 
@@ -664,6 +672,13 @@ begin
       raise exception 'O item não tem data sugerida pelo QSMS.' using errcode = 'check_violation';
     end if;
 
+    -- A sugestão do QSMS pode ter vencido enquanto o supervisor pensava. Recusa
+    -- antes de gravar qualquer coisa.
+    if v_item.data_sugerida_qsms < public.hoje() then
+      raise exception 'A data já passou. Registre ''sem data'' e envie nova data ao QSMS.'
+        using errcode = 'check_violation';
+    end if;
+
     perform set_config('giro.observacao',
       'Supervisor aceitou a data ' || to_char(v_item.data_sugerida_qsms, 'DD/MM/YYYY')
       || ' sugerida pelo QSMS.' || coalesce(' ' || nullif(btrim(p_observacao), ''), ''), true);
@@ -671,6 +686,7 @@ begin
     update public.itens_pendencia
        set etapa = 'agendado',
            data_agendada = data_sugerida_qsms,
+           data_sugerida_qsms = null,
            compareceu = null,
            desfecho = null,
            dados_informados_em = null
@@ -1030,5 +1046,409 @@ grant execute on function public.fn_registrar_resultado(uuid, text, date, date, 
 grant execute on function public.fn_registrar_desfecho(uuid, text, text) to authenticated;
 
 -- =============================================================================
--- Fim da seção 2. As seções 3 e 4 entram abaixo, nesta ordem.
+-- Fim da seção 2.
+-- =============================================================================
+
+-- =============================================================================
+-- Seção 3 — Conferência de ASO que fecha o item, comparecimento e cobrança do
+-- GESET (spec §6.4, §6.2 e §6.5)
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 3.1 fn_confirmar_aso_conferencia — cópia da 0027. A assinatura não muda.
+--
+-- Muda o que acontece com o item aberto de ASO Periódico do colaborador:
+--   - Resultado apto (ou apto com restrição) com data mais nova que o último ASO
+--     apto do colaborador: o item vai para `concluido`, com o evento criado, e o
+--     próximo ciclo abre em `previsto`. O ASO apto anexado (regra da 0021) está
+--     garantido porque o evento sempre sai desta função com o arquivo da
+--     conferência como documento; a conclusão ainda confere isso.
+--   - Data igual ou mais antiga que a do último apto, ou colaborador sem item
+--     aberto: nada é concluído e o evento é gravado como antes. O vencimento do
+--     item aberto só é reposicionado quando não houve conclusão.
+--   - Resultado inapto com o item em previsto, data_proposta,
+--     confirmando_supervisor ou agendado: o item vai para inapto_em_tratativa.
+--
+-- Só o item do requisito conferido muda: o irmão (AVP) não é tocado.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_confirmar_aso_conferencia(
+  p_arquivo_id uuid,
+  p_data_documento date,
+  p_resultado text default 'apto'
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_arq           public.aso_arquivos;
+  v_item          public.itens_pendencia;
+  v_tem_item      boolean := false;
+  v_tipo_id       uuid;
+  v_periodicidade integer;
+  v_evento_id     uuid;
+  v_doc_atual     text;
+  v_doc_final     text;
+  v_ultimo_apto   date;
+  v_gravou        boolean := false;
+  v_concluiu      boolean := false;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Apenas QSMS e supervisão confere ASO.' using errcode = 'insufficient_privilege';
+  end if;
+
+  if p_resultado not in ('apto','apto_com_restricao','inapto') then
+    raise exception 'Resultado inválido.' using errcode = 'check_violation';
+  end if;
+  if p_data_documento is null then
+    raise exception 'Informe a data do ASO.' using errcode = 'check_violation';
+  end if;
+  if p_data_documento > public.hoje() then
+    raise exception 'A data do ASO não pode estar no futuro.' using errcode = 'check_violation';
+  end if;
+  if p_data_documento < date '2000-01-01' then
+    raise exception 'Data anterior a 2000 — confira o ano.' using errcode = 'check_violation';
+  end if;
+
+  -- Trava a linha: dois cliques simultâneos não criam dois eventos.
+  select * into v_arq from public.aso_arquivos where id = p_arquivo_id for update;
+  if not found then
+    raise exception 'Arquivo não encontrado.' using errcode = 'no_data_found';
+  end if;
+  if v_arq.situacao <> 'pendente' then
+    raise exception 'Este arquivo já foi tratado. Atualize a lista.' using errcode = 'check_violation';
+  end if;
+
+  select id, periodicidade_meses into v_tipo_id, v_periodicidade
+    from public.tipos_requisito where nome = 'ASO Periódico';
+  if v_tipo_id is null then
+    raise exception 'Tipo de requisito "ASO Periódico" inexistente.' using errcode = 'no_data_found';
+  end if;
+
+  -- 0028: a data do último ASO apto, ANTES de o evento novo existir. É contra ela
+  -- que se decide se a conferência conclui o item.
+  select max(coalesce(e.data_realizado, e.data_documento)) into v_ultimo_apto
+    from public.eventos_requisito e
+   where e.colaborador_id = v_arq.colaborador_id
+     and e.tipo_requisito_id = v_tipo_id
+     and e.resultado in ('apto', 'apto_com_restricao');
+
+  select id, documento_url into v_evento_id, v_doc_atual
+    from public.eventos_requisito
+   where colaborador_id = v_arq.colaborador_id
+     and tipo_requisito_id = v_tipo_id
+     and data_documento = p_data_documento
+   order by criado_em
+   limit 1;
+
+  if v_evento_id is null then
+    insert into public.eventos_requisito (
+      colaborador_id, tipo_requisito_id, data_documento, resultado,
+      documento_url, observacoes, registrado_por
+    ) values (
+      v_arq.colaborador_id, v_tipo_id, p_data_documento, p_resultado,
+      v_arq.storage_path, 'Conferência manual de ASO.', auth.uid()
+    )
+    returning id into v_evento_id;
+    v_gravou := true;
+  elsif nullif(btrim(v_doc_atual), '') is null then
+    update public.eventos_requisito
+       set documento_url = v_arq.storage_path
+     where id = v_evento_id;
+    v_gravou := true;
+  end if;
+
+  select documento_url into v_doc_final from public.eventos_requisito where id = v_evento_id;
+
+  -- 0028: o item aberto do requisito (no máximo um: uq_item_aberto), travado
+  -- antes de decidir.
+  select * into v_item
+    from public.itens_pendencia
+   where colaborador_id = v_arq.colaborador_id
+     and tipo_requisito_id = v_tipo_id
+     and etapa not in ('concluido', 'cancelado')
+   for update;
+  v_tem_item := found;
+
+  if p_resultado in ('apto', 'apto_com_restricao') then
+    -- Concluir exige o ASO apto anexado ao evento (0021) e data mais nova que a do
+    -- último apto. `fn_transicao_valida` aceita ->concluido de toda etapa aberta.
+    if v_tem_item
+       and (v_ultimo_apto is null or p_data_documento > v_ultimo_apto)
+       and nullif(btrim(v_doc_final), '') is not null then
+
+      perform set_config('giro.observacao', 'Concluído pela conferência de ASO.', true);
+
+      update public.itens_pendencia
+         set etapa = 'concluido',
+             desfecho = 'fez_apto',
+             compareceu = true,
+             evento_id = v_evento_id
+       where id = v_item.id;
+
+      insert into public.itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa)
+      values (v_arq.colaborador_id, v_tipo_id,
+              (p_data_documento + (v_periodicidade || ' months')::interval)::date, 'previsto')
+      on conflict do nothing;
+
+      v_concluiu := true;
+    end if;
+
+    -- Sem conclusão, só reposiciona o vencimento do item aberto, como
+    -- fn_registrar_aso_retroativo. Exame inapto não renova nada.
+    if not v_concluiu then
+      update public.itens_pendencia
+         set data_vencimento = (p_data_documento + (v_periodicidade || ' months')::interval)::date
+       where colaborador_id = v_arq.colaborador_id
+         and tipo_requisito_id = v_tipo_id
+         and etapa <> 'concluido';
+    end if;
+
+  elsif v_tem_item
+        and v_item.etapa in ('previsto', 'data_proposta', 'confirmando_supervisor', 'agendado') then
+    perform set_config('giro.observacao', 'ASO inapto confirmado na conferência.', true);
+
+    update public.itens_pendencia
+       set etapa = 'inapto_em_tratativa',
+           desfecho = 'fez_inapto',
+           compareceu = true
+     where id = v_item.id;
+  end if;
+
+  update public.aso_arquivos
+     set situacao = 'resolvido',
+         evento_id = v_evento_id,
+         resolvido_em = now(),
+         resolvido_por = auth.uid()
+   where id = p_arquivo_id;
+
+  if v_gravou then
+    insert into public.auditoria_colaborador (
+      colaborador_id, usuario_id, acao, entidade, entidade_id,
+      campo, valor_anterior, valor_novo, origem
+    ) values (
+      v_arq.colaborador_id, auth.uid(), 'anexou', 'documento', v_evento_id,
+      'ASO Periódico', null, to_char(p_data_documento, 'DD/MM/YYYY'),
+      'Conferência manual de ASO'
+    );
+  end if;
+
+  return v_evento_id;
+end;
+$fn$;
+
+revoke all on function public.fn_confirmar_aso_conferencia(uuid, date, text) from public;
+revoke all on function public.fn_confirmar_aso_conferencia(uuid, date, text) from anon;
+grant execute on function public.fn_confirmar_aso_conferencia(uuid, date, text) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 3.2 fn_registrar_comparecimento — cópia da definição vigente (0021, conferida
+-- com pg_get_functiondef). Muda só o destino da falta: `previsto` (a Adriana
+-- volta a combinar a data) em vez de `data_solicitada`, que o fluxo novo aposenta.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_registrar_comparecimento(
+  p_item_id uuid,
+  p_compareceu boolean,
+  p_observacao text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item public.itens_pendencia;
+begin
+  v_item := public.fn_exigir_acesso_ao_item(p_item_id);
+
+  -- 0021: só a falta passa por aqui.
+  if p_compareceu is not false then
+    raise exception 'Quem fez o exame segue por Registrar resultado, com o ASO anexado.'
+      using errcode = 'check_violation';
+  end if;
+
+  if v_item.etapa not in ('agendado', 'enviado_clinica') then
+    raise exception 'O item não está agendado.' using errcode = 'check_violation';
+  end if;
+
+  perform set_config('giro.observacao', coalesce(p_observacao, 'Faltou ao exame.'), true);
+
+  update public.itens_pendencia
+     set etapa = 'previsto',
+         compareceu = false,
+         desfecho = 'faltou',
+         data_liberacao_proposta = null,
+         clinica_id = null,
+         data_agendada = null,
+         hora_agendada = null,
+         dados_informados_em = null
+   where id = p_item_id;
+end;
+$fn$;
+
+revoke all on function public.fn_registrar_comparecimento(uuid, boolean, text) from public;
+revoke all on function public.fn_registrar_comparecimento(uuid, boolean, text) from anon;
+grant execute on function public.fn_registrar_comparecimento(uuid, boolean, text) to authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 3.3 Cobrança do GESET (spec §6.5)
+--
+-- fn_registrar_cobranca_geset grava a data da última cobrança ao QSMS nos eventos
+-- aptos ainda não lançados; os demais (inapto, já lançado, inexistente) são
+-- ignorados em silêncio. "Lançado no GESET" continua sendo fn_marcar_geset.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_registrar_cobranca_geset(p_evento_ids uuid[])
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para cobrar o lançamento no GESET.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  update public.eventos_requisito
+     set geset_cobrado_em = now()
+   where id = any(coalesce(p_evento_ids, '{}'::uuid[]))
+     and resultado in ('apto', 'apto_com_restricao')
+     and geset_lancado_em is null;
+end;
+$fn$;
+
+revoke all on function public.fn_registrar_cobranca_geset(uuid[]) from public;
+revoke all on function public.fn_registrar_cobranca_geset(uuid[]) from anon;
+grant execute on function public.fn_registrar_cobranca_geset(uuid[]) to authenticated;
+
+-- vw_pendencias_geset — cópia da 0019. `ultimo` ganha criado_em e
+-- geset_cobrado_em; as colunas novas entram no FIM, para `create or replace`
+-- continuar valendo: geset_cobrado_em e dias_desde_conclusao (dias corridos
+-- desde a criação do evento).
+create or replace view public.vw_pendencias_geset
+with (security_invoker = true) as
+with ultimo as (
+  select distinct on (e.colaborador_id, e.tipo_requisito_id)
+    e.id,
+    e.colaborador_id,
+    e.tipo_requisito_id,
+    e.data_documento,
+    e.geset_lancado_em,
+    e.geset_cobrado_em,
+    e.criado_em,
+    coalesce(e.data_realizado, e.data_documento) as data_referencia
+  from public.eventos_requisito e
+  where e.resultado in ('apto', 'apto_com_restricao')
+  order by e.colaborador_id, e.tipo_requisito_id,
+           coalesce(e.data_realizado, e.data_documento) desc, e.criado_em desc, e.id
+)
+select
+  u.id                  as evento_id,
+  c.id                  as colaborador_id,
+  c.matricula,
+  c.nome,
+  c.cargo,
+  t.nome                as requisito,
+  u.data_documento,
+  (u.data_referencia + (t.periodicidade_meses || ' months')::interval)::date as data_vencimento,
+  ((u.data_referencia + (t.periodicidade_meses || ' months')::interval)::date - public.hoje()) as dias_restantes,
+  c.foto_url,
+  s.nome                as supervisor_nome,
+  u.geset_cobrado_em,
+  (public.hoje() - u.criado_em::date) as dias_desde_conclusao
+from ultimo u
+join public.colaboradores c on c.id = u.colaborador_id
+join public.tipos_requisito t on t.id = u.tipo_requisito_id
+left join public.supervisores s on s.id = c.supervisor_id
+where u.geset_lancado_em is null
+  and c.ativo = true
+  and t.ativo = true
+  and (t.opcional = false or c.exige_avp = true);
+
+comment on view public.vw_pendencias_geset is
+  'ASO/AVP aptos ainda não lançados no GESET: só o último evento por colaborador × requisito. Respeita RLS (0019). 0028: geset_cobrado_em (última cobrança ao QSMS) e dias_desde_conclusao.';
+
+grant select on public.vw_pendencias_geset to authenticated;
+
+-- =============================================================================
+-- Seção 4 — Revisão de fn_e_qsms() e conversão dos itens em andamento
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 4.1 Revisão de fn_e_qsms() (papéis qsms e admin)
+--
+-- Levantamento no banco (pg_proc e pg_policies, conferido na Tarefa 3):
+--   funções:  fn_vincular_apelido_supervisor
+--   políticas: supervisores.supervisores_escrita_qsms (ALL),
+--              tipos_requisito.tipos_escrita_qsms (ALL),
+--              perfis.perfis_leitura (SELECT),
+--              alertas_enviados.alertas_leitura_qsms (SELECT),
+--              storage.objects.asos_delete_dono_ou_qsms (DELETE),
+--              storage.objects.asos_update_qsms (UPDATE)
+--
+-- Nenhuma delas é usada pela Adriana no fluxo de acompanhamento (que passa por
+-- RPCs com fn_e_operador(), pela conferência de ASO e pelo GESET, todos já
+-- liberados ao operador na 0019 e na 0027). Trocar por fn_e_operador() daria
+-- escrita em cadastros (supervisores, tipos de requisito) e exclusão de ASO a
+-- TODO perfil `supervisor`, não só à Adriana, e isso é uma decisão de acesso, não
+-- uma consequência do fluxo. Por isso nada é alterado aqui e as seis ficam
+-- restritas a admin (as contas `qsms` são desativadas na virada).
+-- A política de UPDATE do bucket `asos` (0022) continua como está de propósito: é
+-- uma proteção, e o app não faz UPDATE nesse bucket.
+-- -----------------------------------------------------------------------------
+
+-- -----------------------------------------------------------------------------
+-- 4.2 Conversão dos itens em andamento (spec §8). SEMPRE POR ÚLTIMO neste arquivo.
+--
+--   previsto                          fica
+--   data_solicitada, data_proposta    -> previsto (data_liberacao_proposta fica,
+--                                        pré-preenche "Enviar data ao QSMS")
+--   as demais etapas                  ficam
+--
+-- O update que muda a etapa faz o trigger gravar etapa_desde = now(). Para o
+-- "Parado há" não zerar na virada, os valores originais são guardados antes e
+-- restaurados depois; o segundo update não muda a etapa, então o trigger não o
+-- sobrescreve.
+-- -----------------------------------------------------------------------------
+drop table if exists pg_temp.tmp_conversao_0028;
+create temporary table tmp_conversao_0028 on commit drop as
+  select id, etapa_desde
+    from public.itens_pendencia
+   where etapa in ('data_solicitada', 'data_proposta');
+
+do $conversao$
+declare
+  v_antes  text;
+  v_depois text;
+begin
+  select coalesce(string_agg(etapa || '=' || n, ', ' order by etapa), '(nenhum)') into v_antes
+    from (select etapa, count(*) as n from public.itens_pendencia
+           where etapa in ('previsto', 'data_solicitada', 'data_proposta') group by etapa) x;
+  raise notice '0028 conversão — antes: %', v_antes;
+
+  perform set_config('giro.observacao', 'Conversão para o fluxo de acompanhamento (0028).', true);
+
+  update public.itens_pendencia
+     set etapa = 'previsto'
+   where id in (select id from tmp_conversao_0028);
+
+  update public.itens_pendencia i
+     set etapa_desde = t.etapa_desde
+    from tmp_conversao_0028 t
+   where i.id = t.id;
+
+  -- A observação vale só para a conversão: nada que rode depois, na mesma
+  -- transação, deve herdá-la no histórico.
+  perform set_config('giro.observacao', '', true);
+
+  select coalesce(string_agg(etapa || '=' || n, ', ' order by etapa), '(nenhum)') into v_depois
+    from (select etapa, count(*) as n from public.itens_pendencia
+           where etapa in ('previsto', 'data_solicitada', 'data_proposta') group by etapa) x;
+  raise notice '0028 conversão — depois: %', v_depois;
+end;
+$conversao$;
+
+-- =============================================================================
+-- Fim da migration 0028.
 -- =============================================================================
