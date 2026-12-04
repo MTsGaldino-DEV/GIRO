@@ -14,29 +14,33 @@ function caso(nome, fn) {
   }
 }
 
-// Spec 2026-11-13-telas-e-fluxo, seção 7.
+// Spec 2026-12-02-acompanhamento-sem-qsms, seção 6 (plano, Tarefa 4).
 const PRINCIPAL = {
-  previsto: ["solicitar_data", "Pedir data ao supervisor"],
-  data_solicitada: ["informar_data", "Informar data"],
-  data_proposta: ["agendar", "Agendar"],
+  previsto: ["enviar_data_qsms", "Enviar data ao QSMS"],
+  data_solicitada: ["enviar_data_qsms", "Enviar data ao QSMS"],
+  data_proposta: ["registrar_resposta_qsms", "Registrar resposta do QSMS"],
+  confirmando_supervisor: ["supervisor_respondeu", "Registrar resposta do supervisor"],
   agendado: ["registrar_resultado", "Registrar resultado"],
   enviado_clinica: ["registrar_resultado", "Registrar resultado"],
   aguardando_documento: ["concluir_documento", "Anexar ASO e concluir"],
-  inapto_em_tratativa: ["encerrar_inapto", "Registrar tratativa"],
+  inapto_em_tratativa: ["enviar_tratativa_qsms", "Enviar ao QSMS"],
+  tratativa_com_qsms: ["registrar_resultado", "Registrar resultado"],
   concluido: null,
   cancelado: null,
 };
 
 // Cancelar só onde fn_transicao_valida aceita `-> cancelado` por cancelamento
-// administrativo (o inapto sai por fn_encerrar_inapto, que é o botão principal).
+// administrativo (o inapto sai por encerrar_inapto, que já cancela).
 const SECUNDARIAS = {
   previsto: ["perfil", "historico", "cancelar"],
   data_solicitada: ["perfil", "historico", "cancelar"],
-  data_proposta: ["devolver", "perfil", "historico", "cancelar"],
-  agendado: ["informar_dados", "registrar_falta", "perfil", "historico", "cancelar"],
+  data_proposta: ["reenviar_email_qsms", "perfil", "historico", "cancelar"],
+  confirmando_supervisor: ["perfil", "historico", "cancelar"],
+  agendado: ["registrar_falta", "perfil", "historico", "cancelar"],
   enviado_clinica: ["perfil", "historico", "cancelar"],
   aguardando_documento: ["perfil", "historico", "cancelar"],
-  inapto_em_tratativa: ["perfil", "historico"],
+  inapto_em_tratativa: ["registrar_andamento", "registrar_resultado", "encerrar_inapto", "perfil", "historico"],
+  tratativa_com_qsms: ["tratativa_devolvida", "registrar_andamento", "perfil", "historico", "cancelar"],
   concluido: ["perfil", "historico"],
   cancelado: ["perfil", "historico"],
 };
@@ -66,19 +70,40 @@ for (const [etapa, esperado] of Object.entries(SECUNDARIAS)) {
   });
 }
 
-caso("devolver só em data_proposta", () => {
+caso("ações antigas saíram de todas as etapas", () => {
+  const saiu = ["solicitar_data", "informar_data", "agendar", "devolver", "informar_dados"];
   for (const etapa of Object.keys(PRINCIPAL)) {
-    const tem = acoesDaEtapa(etapa).secundarias.some((a) => a.id === "devolver");
-    assert.equal(tem, etapa === "data_proposta", etapa);
+    const { principal, secundarias } = acoesDaEtapa(etapa);
+    const ids = [principal?.id, ...secundarias.map((a) => a.id)];
+    for (const id of saiu) assert.ok(!ids.includes(id), `${id} em ${etapa}`);
   }
 });
 
-caso("informar_dados e registrar_falta só em agendado", () => {
+caso("informar_dados não aparece em nenhuma etapa", () => {
   for (const etapa of Object.keys(PRINCIPAL)) {
     const ids = acoesDaEtapa(etapa).secundarias.map((a) => a.id);
-    assert.equal(ids.includes("informar_dados"), etapa === "agendado", `informar_dados em ${etapa}`);
-    assert.equal(ids.includes("registrar_falta"), etapa === "agendado", `registrar_falta em ${etapa}`);
+    assert.ok(!ids.includes("informar_dados"), etapa);
   }
+});
+
+caso("registrar_falta só em agendado", () => {
+  for (const etapa of Object.keys(PRINCIPAL)) {
+    const ids = acoesDaEtapa(etapa).secundarias.map((a) => a.id);
+    assert.equal(ids.includes("registrar_falta"), etapa === "agendado", etapa);
+  }
+});
+
+caso("cancelar não aparece em inapto_em_tratativa", () => {
+  const ids = acoesDaEtapa("inapto_em_tratativa").secundarias.map((a) => a.id);
+  assert.ok(!ids.includes("cancelar"));
+});
+
+caso("rótulos fixos dos botões secundários", () => {
+  const rotulo = (etapa, id) => acoesDaEtapa(etapa).secundarias.find((a) => a.id === id)?.rotulo;
+  assert.equal(rotulo("data_proposta", "reenviar_email_qsms"), "Reenviar e-mail ao QSMS");
+  assert.equal(rotulo("inapto_em_tratativa", "registrar_andamento"), "Registrar andamento");
+  assert.equal(rotulo("inapto_em_tratativa", "encerrar_inapto"), "Encerrar tratativa");
+  assert.equal(rotulo("tratativa_com_qsms", "tratativa_devolvida"), "QSMS pediu mais");
 });
 
 caso("mudar o retorno não altera a tabela", () => {
@@ -86,7 +111,7 @@ caso("mudar o retorno não altera a tabela", () => {
   a.principal.rotulo = "x";
   a.secundarias.length = 0;
   const b = acoesDaEtapa("previsto");
-  assert.equal(b.principal.rotulo, "Pedir data ao supervisor");
+  assert.equal(b.principal.rotulo, "Enviar data ao QSMS");
   assert.equal(b.secundarias.length, 3);
 });
 

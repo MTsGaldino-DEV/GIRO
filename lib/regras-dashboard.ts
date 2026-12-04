@@ -54,12 +54,13 @@ export const STATUS_DETALHE: readonly StatusConformidade[] = [
 /** Etapas em aberto, na ordem do fluxo. */
 export const ETAPAS_ABERTAS: readonly Etapa[] = [
   "previsto",
-  "data_solicitada",
   "data_proposta",
+  "confirmando_supervisor",
   "agendado",
   "enviado_clinica",
   "aguardando_documento",
   "inapto_em_tratativa",
+  "tratativa_com_qsms",
 ];
 
 const SIMPLES = ["radar", "agendados", "parados", "concluidos", "abertos"] as const;

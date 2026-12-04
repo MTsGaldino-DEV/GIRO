@@ -35,14 +35,13 @@ caso("vencido sem dias vira traço e não é marcado como vencido", () =>
 caso("atenção sem dias vira traço", () =>
   assert.deepEqual(textoFaltam("atencao", null), { texto: "—", vencido: false }));
 
-caso("qsms é a vez do qsms", () => assert.equal(ehVezDe("qsms", "qsms"), true));
-caso("admin conta como qsms", () => assert.equal(ehVezDe("admin", "qsms"), true));
-caso("supervisor é a vez do supervisor", () => assert.equal(ehVezDe("supervisor", "supervisor"), true));
-caso("supervisor não age em etapa do qsms", () => assert.equal(ehVezDe("supervisor", "qsms"), false));
-caso("qsms não age em etapa do supervisor", () => assert.equal(ehVezDe("qsms", "supervisor"), false));
-caso("admin não age em etapa do supervisor", () => assert.equal(ehVezDe("admin", "supervisor"), false));
-caso("ninguém nunca é a vez", () => assert.equal(ehVezDe("qsms", "ninguem"), false));
-caso("papel desconhecido nunca é a vez", () => assert.equal(ehVezDe("outro", "qsms"), false));
+caso("supervisor, qsms e admin: é a vez quando o dono é operador", () => {
+  for (const papel of ["supervisor", "qsms", "admin"]) assert.equal(ehVezDe(papel, "operador"), true, papel);
+});
+caso("ninguém nunca é a vez", () => {
+  for (const papel of ["supervisor", "qsms", "admin"]) assert.equal(ehVezDe(papel, "ninguem"), false, papel);
+});
+caso("papel desconhecido nunca é a vez", () => assert.equal(ehVezDe("outro", "operador"), false));
 
 // Aba Agendado: data marcada x hoje (datas fixas, sem depender do relógio).
 const H = "2026-11-18";

@@ -137,20 +137,19 @@ export interface PaginaItens {
   erro: string | null;
 }
 
-/** Equipe padrão do papel: supervisor vê a sua, QSMS e admin veem a UEN. */
-export function equipePadrao(perfil: Pick<PerfilEscopo, "papel">): Equipe {
-  return perfil.papel === "supervisor" ? "minha" : "todas";
+/** Equipe padrão: "minha" só para quem tem equipe vinculada; sem vínculo, a UEN inteira. */
+export function equipePadrao(perfil: Pick<PerfilEscopo, "supervisor_id">): Equipe {
+  return perfil.supervisor_id ? "minha" : "todas";
 }
 
 /**
- * Escopo efetivo. Valor desconhecido na URL cai no padrão; "minha" sem vínculo
- * só faz sentido para supervisor (que então vê o aviso de equipe vazia). Para
- * QSMS/admin sem `supervisor_id` a opção nem existe, então vira "todas".
+ * Escopo efetivo. Valor desconhecido na URL cai no padrão; "minha" sem
+ * `supervisor_id` não existe para ninguém, então vira "todas".
  */
 export function resolverEquipe(perfil: PerfilEscopo, filtros: { equipe?: string }): Equipe {
   const pedido: Equipe =
     filtros.equipe === "minha" || filtros.equipe === "todas" ? filtros.equipe : equipePadrao(perfil);
-  if (pedido === "minha" && perfil.papel !== "supervisor" && !perfil.supervisor_id) return "todas";
+  if (pedido === "minha" && !perfil.supervisor_id) return "todas";
   return pedido;
 }
 

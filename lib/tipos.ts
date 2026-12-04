@@ -12,11 +12,13 @@ export type Etapa =
   | "previsto"
   | "data_solicitada"
   | "data_proposta"
+  | "confirmando_supervisor"
   | "agendado"
   | "enviado_clinica"
   | "aguardando_documento"
   | "concluido"
   | "inapto_em_tratativa"
+  | "tratativa_com_qsms"
   | "cancelado";
 
 /** Os cinco desfechos possíveis do exame (plano, seção 6.3). */
@@ -37,7 +39,8 @@ export type StatusConformidade =
 
 export type Resultado = "apto" | "inapto" | "apto_com_restricao";
 
-export type Dono = "supervisor" | "qsms" | "ninguem";
+/** Desde a 0028 todo item aberto é do operador; `ninguem` só fora do fluxo. */
+export type Dono = "operador" | "ninguem";
 
 export type Situacao =
   | "trabalhando"
@@ -119,6 +122,8 @@ export interface ItemAberto extends LinhaStatus {
   limite_marcacao_estourado: boolean;
   /** Caminho no bucket de fotos, não URL. Assinado por quem exibe. */
   foto_url: string | null;
+  /** Data que o QSMS sugeriu no lugar da enviada (0028). */
+  data_sugerida_qsms: string | null;
 }
 
 export interface ResumoStatus {

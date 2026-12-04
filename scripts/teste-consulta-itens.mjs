@@ -37,11 +37,14 @@ caso("valor inválido na URL cai no padrão", () => {
   assert.equal(resolverEquipe(supervisor, { equipe: "xyz" }), "minha");
   assert.equal(resolverEquipe(qsms, { equipe: "xyz" }), "todas");
 });
-caso("supervisor sem equipe: minha continua minha, mas sem vínculo", () => {
+caso("supervisor sem equipe cai em todas, sem aviso de vínculo", () => {
   const eq = resolverEquipe(supervisorSemEquipe, {});
-  assert.equal(eq, "minha");
-  assert.equal(equipeSemVinculo(supervisorSemEquipe, eq), true);
+  assert.equal(eq, "todas");
+  assert.equal(equipeSemVinculo(supervisorSemEquipe, eq), false);
 });
+caso("supervisor sem equipe pedindo minha cai em todas", () =>
+  assert.equal(resolverEquipe(supervisorSemEquipe, { equipe: "minha" }), "todas"));
+caso("supervisor com vínculo abre em minha", () => assert.equal(resolverEquipe(supervisor, {}), "minha"));
 caso("supervisor sem equipe escolhendo todas não é 'sem vínculo'", () => {
   const eq = resolverEquipe(supervisorSemEquipe, { equipe: "todas" });
   assert.equal(eq, "todas");
@@ -51,6 +54,7 @@ caso("supervisor com equipe não é 'sem vínculo'", () =>
   assert.equal(equipeSemVinculo(supervisor, "minha"), false));
 caso("equipePadrao", () => {
   assert.equal(equipePadrao(supervisor), "minha");
+  assert.equal(equipePadrao(supervisorSemEquipe), "todas");
   assert.equal(equipePadrao(qsms), "todas");
 });
 

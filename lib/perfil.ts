@@ -79,7 +79,6 @@ export async function exigirAdmin(): Promise<Perfil> {
 }
 
 export function rotaInicial(perfil: Pick<Perfil, "papel">): string {
-  // Supervisor cai direto no Radar (a fila dele); QSMS e admin entram no
-  // Dashboard: primeiro o que pede ação, depois a fila inteira no Radar.
-  return perfil.papel === "supervisor" ? "/radar" : "/dashboard";
+  // Admin entra no Dashboard; supervisor, QSMS e os demais caem direto no Radar.
+  return perfil.papel === "admin" ? "/dashboard" : "/radar";
 }
