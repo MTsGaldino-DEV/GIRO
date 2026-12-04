@@ -84,11 +84,6 @@ export const DESFECHO_CONSEQUENCIA: Record<Desfecho, string> = {
   retorno_necessario: "Volta para combinar nova data com o supervisor.",
 };
 
-export const DONO_ROTULO: Record<Dono, string> = {
-  operador: "Operação",
-  ninguem: "—",
-};
-
 export const SITUACAO_ROTULO: Record<Situacao, string> = {
   trabalhando: "Trabalhando",
   ferias: "Férias",
@@ -133,6 +128,25 @@ export function formatarData(iso: string | null | undefined): string {
   const [ano, mes, dia] = iso.slice(0, 10).split("-");
   if (!ano || !mes || !dia) return "—";
   return `${dia}/${mes}/${ano}`;
+}
+
+/** dd/mm de uma data ISO ('YYYY-MM-DD' ou timestamp). */
+export function formatarDiaMes(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const [, mes, dia] = iso.slice(0, 10).split("-");
+  if (!mes || !dia) return "—";
+  return `${dia}/${mes}`;
+}
+
+/**
+ * dd/mm/aaaa de um timestamp (timestamptz) no dia civil de Brasília. `formatarData`
+ * fatia a string em UTC, o que adianta o dia para quem grava depois das 21h.
+ */
+export function formatarDataFuso(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 export function formatarHora(hora: string | null | undefined): string {
@@ -267,6 +281,31 @@ export function prazoAgendamento(
     return { texto: `Passou há ${n} ${n === 1 ? "dia" : "dias"}`, dias, amanha: false };
   }
   return { texto: `Faltam ${dias} dias`, dias, amanha: false };
+}
+
+/**
+ * Alerta "Exame feito? Falta o ASO": item `agendado` cuja data já passou. Devolve
+ * os dias desde o exame; fora desse caso, `null`. Conta em UTC sobre o dia civil.
+ */
+export function exameFeitoSemAso(
+  etapa: Etapa,
+  dataAgendada: string | null | undefined,
+  hoje: string = hojeIso()
+): { dias: number } | null {
+  if (etapa !== "agendado" || !dataAgendada) return null;
+  const dia = (iso: string) => {
+    const [a, m, d] = iso.slice(0, 10).split("-").map(Number);
+    return Date.UTC(a, m - 1, d);
+  };
+  const dias = Math.round((dia(hoje) - dia(dataAgendada)) / 86_400_000);
+  if (Number.isNaN(dias) || dias < 1) return null;
+  return { dias };
+}
+
+/** Coluna "Parado há" do Radar: "hoje", "1 dia", "n dias". */
+export function diasParadosTexto(dias: number): string {
+  if (dias <= 0) return "hoje";
+  return `${dias} ${dias === 1 ? "dia" : "dias"}`;
 }
 
 /**

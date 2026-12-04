@@ -171,4 +171,8 @@ export interface PendenciaGeset {
   /** Caminho no bucket de fotos, não URL. Assinado por quem exibe. */
   foto_url: string | null;
   supervisor_nome: string | null;
+  /** YYYY-MM-DD ou timestamp: última cobrança ao QSMS (0028). `null` = nunca cobrado. */
+  geset_cobrado_em: string | null;
+  /** Dias corridos desde que o documento foi concluído no GIRO (0028). */
+  dias_desde_conclusao: number;
 }

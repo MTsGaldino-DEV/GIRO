@@ -13,8 +13,6 @@ import {
   pessoasEmDia,
   contarPorEtapa,
   agruparEtapas,
-  totalPorDono,
-  porResponsavel,
   maisProximosDeVencer,
   mediaDiasParados,
   mediaDiasPorEtapa,
@@ -76,13 +74,14 @@ caso("detalhe: chaves de processo", () => {
     assert.deepEqual(lerDetalhe(t), { tipo: t });
   }
 });
-caso("detalhe: etapa, dono e responsável", () => {
+caso("detalhe: etapa", () => {
   assert.deepEqual(lerDetalhe("etapa-data_proposta"), { tipo: "etapa", etapa: "data_proposta" });
-  assert.deepEqual(lerDetalhe("dono-qsms"), { tipo: "dono", dono: "qsms" });
-  assert.deepEqual(lerDetalhe("resp-qsms"), { tipo: "responsavel", id: "qsms" });
-  assert.deepEqual(lerDetalhe("resp-sem-supervisor"), { tipo: "responsavel", id: "sem-supervisor" });
+});
+caso("detalhe: o bloco por responsável saiu, links antigos viram sem lista", () => {
   const uuid = "3f2a0c4e-1b2c-4d5e-8f90-123456789abc";
-  assert.deepEqual(lerDetalhe(`resp-${uuid}`), { tipo: "responsavel", id: uuid });
+  for (const v of ["dono-qsms", "dono-supervisor", "resp-qsms", "resp-sem-supervisor", `resp-${uuid}`]) {
+    assert.equal(lerDetalhe(v), null, v);
+  }
 });
 caso("detalhe: inválidos viram null", () => {
   for (const v of [undefined, "", "etapa-concluido", "etapa-xyz", "dono-ninguem", "resp-abc", "resp-", "outra"]) {
@@ -90,7 +89,7 @@ caso("detalhe: inválidos viram null", () => {
   }
 });
 caso("detalhe: ida e volta pelo texto", () => {
-  for (const v of ["vencido", "radar", "em_dia", "etapa-agendado", "dono-supervisor", "resp-qsms"]) {
+  for (const v of ["vencido", "radar", "em_dia", "etapa-agendado"]) {
     assert.equal(detalheParaTexto(lerDetalhe(v)), v);
   }
 });
@@ -178,23 +177,6 @@ caso("por etapa: linhas da RPC (bigint em texto) normalizadas e na ordem do flux
     { etapa: "agendado", dono: "supervisor", quantidade: 3, estourados: 1, dias_max: 5 },
   ]);
 });
-caso("por dono: soma supervisão × QSMS", () =>
-  assert.deepEqual(totalPorDono(contarPorEtapa(itens)), { supervisor: 3, qsms: 1 }));
-
-caso("por responsável: supervisor da equipe quando a bola é da supervisão; QSMS por último", () => {
-  const r = porResponsavel(itens);
-  assert.deepEqual(
-    r.map((l) => [l.id, l.nome, l.emMaos, l.vencidos, l.parados]),
-    [
-      ["s1", "Pedro", 2, 1, 1],
-      ["sem-supervisor", "Sem supervisor", 1, 0, 0],
-      ["qsms", "QSMS", 1, 0, 1],
-    ]
-  );
-  const soma = r.reduce((s, l) => s + l.emMaos, 0);
-  assert.equal(soma, itens.length);
-});
-
 caso("mais próximos: ordena por dias, ignora sem data, limita", () => {
   const r = maisProximosDeVencer(linhas, 3);
   assert.deepEqual(r.map((l) => l.dias_restantes), [-3, 10, 16]);
@@ -282,14 +264,10 @@ caso("detalhe radar: só os ids do radar", () =>
   assert.deepEqual(montarDetalhe({ tipo: "radar" }, dados).linhas.map((l) => l.chave), ["i1", "i2"]));
 caso("detalhe radar: consulta falhou vira lista vazia, não tudo", () =>
   assert.equal(montarDetalhe({ tipo: "radar" }, { ...dados, idsRadar: null }).linhas.length, 0));
-caso("detalhe agendados, parados, etapa, dono, responsável, abertos", () => {
+caso("detalhe agendados, parados, etapa, abertos", () => {
   assert.equal(montarDetalhe({ tipo: "agendados" }, dados).linhas.length, 1);
   assert.equal(montarDetalhe({ tipo: "parados" }, dados).linhas.length, 2);
   assert.equal(montarDetalhe({ tipo: "etapa", etapa: "previsto" }, dados).linhas.length, 2);
-  assert.equal(montarDetalhe({ tipo: "dono", dono: "supervisor" }, dados).linhas.length, 3);
-  assert.equal(montarDetalhe({ tipo: "responsavel", id: "s1" }, dados).linhas.length, 2);
-  assert.equal(montarDetalhe({ tipo: "responsavel", id: "qsms" }, dados).linhas.length, 1);
-  assert.equal(montarDetalhe({ tipo: "responsavel", id: "sem-supervisor" }, dados).linhas.length, 1);
   assert.equal(montarDetalhe({ tipo: "abertos" }, dados).linhas.length, 4);
 });
 caso("detalhe itens: mais parado primeiro", () =>
@@ -333,7 +311,7 @@ caso("detalhe indisponível: cada lista depende da sua consulta", () => {
   assert.equal(detalheIndisponivel({ tipo: "concluidos" }, { ...semFalha, itens: true }), false);
   assert.equal(detalheIndisponivel({ tipo: "radar" }, { ...semFalha, radar: true }), true);
   assert.equal(detalheIndisponivel({ tipo: "radar" }, { ...semFalha, itens: true }), true);
-  for (const chave of [{ tipo: "agendados" }, { tipo: "parados" }, { tipo: "abertos" }, { tipo: "etapa", etapa: "previsto" }, { tipo: "dono", dono: "qsms" }, { tipo: "responsavel", id: "qsms" }]) {
+  for (const chave of [{ tipo: "agendados" }, { tipo: "parados" }, { tipo: "abertos" }, { tipo: "etapa", etapa: "previsto" }]) {
     assert.equal(detalheIndisponivel(chave, { ...semFalha, itens: true }), true, chave.tipo);
     assert.equal(detalheIndisponivel(chave, { ...semFalha, status: true, concluidos: true, radar: true }), chave.tipo === "radar", chave.tipo);
   }

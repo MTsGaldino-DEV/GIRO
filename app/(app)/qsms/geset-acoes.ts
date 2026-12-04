@@ -4,6 +4,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirOperador } from "@/lib/perfil";
+import { buscarDestinoQsms } from "@/lib/configuracoes";
+import { ITENS_NO_ENVIO } from "@/lib/acompanhamento";
+import { emailCobrancaGeset, prepararEmail, type EmailPronto } from "@/lib/email-qsms";
 import type { Acao } from "./acoes";
 
 // Marca de lançamento no GESET (spec 2026-11-13-telas-e-fluxo, seção 8;
@@ -55,4 +58,88 @@ export async function marcarGeset(_anterior: Acao | null, formData: FormData): P
     ok: true,
     mensagem: lancado ? "Marcado como lançado no GESET." : "Voltou para a fila do GESET.",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Cobrança ao QSMS (spec 2026-12-02-acompanhamento-sem-qsms, seção 6.5; 0028).
+// Um e-mail por colaborador, com todos os documentos dele que faltam no GESET.
+// A RPC só grava a data da última cobrança; o e-mail é montado aqui, depois.
+
+const esquemaCobrar = z.object({
+  colaborador_id: z.string().uuid("Colaborador inválido."),
+  evento_ids: z.array(z.string().uuid("Evento inválido.")).min(1, "Nada para cobrar.").max(20, "Eventos demais numa cobrança."),
+});
+
+type SupabaseServidor = Awaited<ReturnType<typeof criarClienteServidor>>;
+
+/** E-mail de cobrança com os dados da fila (sem CPF). `null` se a leitura falhar ou não houver pendência. */
+async function emailDeCobranca(
+  supabase: SupabaseServidor,
+  colaboradorId: string,
+  eventoIds: string[]
+): Promise<EmailPronto | null> {
+  try {
+    const { data: linhas, error } = await supabase
+      .from("vw_pendencias_geset")
+      .select("evento_id, nome, matricula, cargo, requisito, data_documento")
+      .eq("colaborador_id", colaboradorId)
+      .in("evento_id", eventoIds);
+    if (error || !linhas || linhas.length === 0) return null;
+
+    const { data: colaborador } = await supabase
+      .from("colaboradores")
+      .select("polo, local")
+      .eq("id", colaboradorId)
+      .maybeSingle();
+
+    const ordenadas = [...linhas].sort((a, b) => a.requisito.localeCompare(b.requisito, "pt-BR"));
+    const base = ordenadas[0];
+    const destino = await buscarDestinoQsms(supabase);
+    return prepararEmail(
+      destino,
+      emailCobrancaGeset(
+        {
+          nome: base.nome,
+          matricula: base.matricula,
+          cargo: base.cargo,
+          polo: colaborador?.polo ?? null,
+          local: colaborador?.local ?? null,
+        },
+        ordenadas.map((l) => ({
+          exame: ITENS_NO_ENVIO[l.requisito] ?? l.requisito,
+          dataDocumento: l.data_documento,
+        }))
+      )
+    );
+  } catch {
+    return null;
+  }
+}
+
+export async function cobrarQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaCobrar.safeParse({
+    colaborador_id: formData.get("colaborador_id"),
+    evento_ids: formData.getAll("evento_ids").map(String),
+  });
+  if (!analise.success) {
+    return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
+  }
+  const { colaborador_id, evento_ids } = analise.data;
+
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_registrar_cobranca_geset", { p_evento_ids: evento_ids });
+  if (error) return { ok: false, erro: mensagemDeErro(error) };
+
+  revalidatePath("/radar");
+
+  const email = await emailDeCobranca(supabase, colaborador_id, evento_ids);
+  return email
+    ? { ok: true, mensagem: "Cobrança registrada. O e-mail está pronto para enviar.", email }
+    : {
+        ok: true,
+        mensagem:
+          "Cobrança registrada. Não foi possível montar o e-mail: avise o QSMS por fora.",
+      };
 }

@@ -5,7 +5,7 @@ import { urlAssinada } from "@/lib/storage";
 import { rotuloMotivo } from "@/lib/conferencia-aso";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
 import { Vazio } from "@/components/aviso";
-import { LinhaConferencia, type ArquivoConferencia } from "@/components/conferencia-aso/linha-conferencia";
+import { LinhaConferencia, ProvedorAvisoConferencia, type ArquivoConferencia } from "@/components/conferencia-aso/linha-conferencia";
 
 export const metadata: Metadata = { title: "Conferência de ASO" };
 export const dynamic = "force-dynamic";
@@ -61,31 +61,33 @@ export default async function PaginaConferenciaAso() {
         descricao="Arquivos que a automação não conseguiu ler sozinha. Confira a data no documento e confirme."
       />
 
-      <div className="card min-w-0">
-        <div className="flex items-baseline justify-between gap-3 mb-2">
-          <h2 className="text-[1.0625rem] m-0">Para conferir</h2>
-          <span className="text-caption text-ink-faint tabular">
-            {total} {total === 1 ? "pendente" : "pendentes"}
-          </span>
-        </div>
+      <ProvedorAvisoConferencia>
+        <div className="card min-w-0">
+          <div className="flex items-baseline justify-between gap-3 mb-2">
+            <h2 className="text-[1.0625rem] m-0">Para conferir</h2>
+            <span className="text-caption text-ink-faint tabular">
+              {total} {total === 1 ? "pendente" : "pendentes"}
+            </span>
+          </div>
 
-        {arquivos.length === 0 ? (
-          <Vazio>Nada para conferir.</Vazio>
-        ) : (
-          <>
-            <ul className="list-none p-0 m-0 divide-y divide-line">
-              {arquivos.map((a) => (
-                <LinhaConferencia key={a.id} arquivo={a} />
-              ))}
-            </ul>
-            {total > arquivos.length && (
-              <p className="text-caption text-ink-faint mt-3 mb-0">
-                Mostrando os {arquivos.length} mais antigos. Os demais aparecem conforme estes forem tratados.
-              </p>
-            )}
-          </>
-        )}
-      </div>
+          {arquivos.length === 0 ? (
+            <Vazio>Nada para conferir.</Vazio>
+          ) : (
+            <>
+              <ul className="list-none p-0 m-0 divide-y divide-line">
+                {arquivos.map((a) => (
+                  <LinhaConferencia key={a.id} arquivo={a} />
+                ))}
+              </ul>
+              {total > arquivos.length && (
+                <p className="text-caption text-ink-faint mt-3 mb-0">
+                  Mostrando os {arquivos.length} mais antigos. Os demais aparecem conforme estes forem tratados.
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      </ProvedorAvisoConferencia>
     </div>
   );
 }

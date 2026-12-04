@@ -67,15 +67,20 @@ export function totalDePaginas(total: number): number {
   return Math.max(1, Math.ceil(total / POR_PAGINA_GESET));
 }
 
-/** Mais antigo a vencer primeiro (é o que mais urgentemente precisa estar no GESET), depois nome. */
+/**
+ * Agrupada por colaborador (nome, depois id): a cobrança ao QSMS é um e-mail por
+ * colaborador, então as linhas dele ficam juntas. Dentro do grupo, o mais antigo
+ * a vencer primeiro.
+ */
 export function montarConsultaGeset(supabase: SupabaseClient, filtros: FiltrosGeset) {
   const { busca, requisito, pagina } = normalizarFiltrosGeset(filtros);
 
   let consulta = supabase
     .from("vw_pendencias_geset")
     .select("*", { count: "exact" })
-    .order("data_vencimento", { ascending: true })
     .order("nome", { ascending: true })
+    .order("colaborador_id", { ascending: true })
+    .order("data_vencimento", { ascending: true })
     // Desempate estável: sem ele, duas linhas iguais podem trocar de página.
     .order("evento_id", { ascending: true });
 
@@ -88,6 +93,30 @@ export function montarConsultaGeset(supabase: SupabaseClient, filtros: FiltrosGe
 
   const inicio = (pagina - 1) * POR_PAGINA_GESET;
   return consulta.range(inicio, inicio + POR_PAGINA_GESET - 1);
+}
+
+export interface GrupoGeset {
+  colaborador_id: string;
+  /** Primeira linha do colaborador: traz nome, matrícula, cargo, foto e supervisor. */
+  base: PendenciaGeset;
+  linhas: PendenciaGeset[];
+  /** Todos os eventos do colaborador na página, para "Cobrar QSMS". */
+  eventoIds: string[];
+}
+
+/** Junta as linhas de um mesmo colaborador, na ordem em que aparecem. */
+export function agruparPorColaborador(linhas: PendenciaGeset[]): GrupoGeset[] {
+  const grupos = new Map<string, GrupoGeset>();
+  for (const linha of linhas) {
+    let grupo = grupos.get(linha.colaborador_id);
+    if (!grupo) {
+      grupo = { colaborador_id: linha.colaborador_id, base: linha, linhas: [], eventoIds: [] };
+      grupos.set(linha.colaborador_id, grupo);
+    }
+    grupo.linhas.push(linha);
+    grupo.eventoIds.push(linha.evento_id);
+  }
+  return [...grupos.values()];
 }
 
 export async function buscarPendenciasGeset(

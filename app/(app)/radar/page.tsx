@@ -97,8 +97,9 @@ export default async function Radar({
           papel: perfil.papel,
           equipePadrao: padrao,
           supervisorId: perfil.supervisor_id,
-          // QSMS/admin sem vínculo não têm "equipe" para escolher.
-          podeEscolherMinha: perfil.papel === "supervisor" || !!perfil.supervisor_id,
+          // Só quem tem equipe vinculada escolhe "Minha equipe": um supervisor sem
+          // vínculo (a operadora) veria um botão que cairia em "todas" sem aviso.
+          podeEscolherMinha: !!perfil.supervisor_id,
         }}
       />
 

@@ -1,7 +1,6 @@
 import {
   ETAPA_ROTULO,
   ETAPA_ACAO,
-  DONO_ROTULO,
   SITUACAO_ROTULO,
   formatarData,
   formatarHora,
@@ -50,7 +49,6 @@ export function FichaItem({ item }: { item: ItemAberto }) {
             )}
           </Campo>
           <Campo rotulo="Etapa">{ETAPA_ROTULO[item.etapa]}</Campo>
-          <Campo rotulo="Com quem">{DONO_ROTULO[item.dono]}</Campo>
           <Campo rotulo="Parado há">
             <span className="dias-parados" data-estourado={item.sla_estourado}>
               {item.dias_parados} {item.dias_parados === 1 ? "dia" : "dias"}

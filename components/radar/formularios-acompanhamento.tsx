@@ -388,7 +388,7 @@ function RespostaQsms({
       <Contexto>
         Data enviada ao QSMS:{" "}
         <strong className="font-medium tabular">{formatarData(item.data_liberacao_proposta)}</strong>.
-        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)}, enviada junto.</>}
+        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)} (enviado junto).</>}
       </Contexto>
 
       <fieldset className="border-0 p-0 m-0 grid gap-1">
@@ -509,7 +509,7 @@ function RespostaSupervisor({
         O QSMS sugeriu{" "}
         <strong className="font-medium tabular">{formatarData(item.data_sugerida_qsms)}</strong>. Confirme com o
         supervisor e registre a resposta.
-        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)}, enviada junto.</>}
+        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)} (enviado junto).</>}
       </Contexto>
 
       <fieldset className="border-0 p-0 m-0 grid gap-1">
@@ -617,7 +617,7 @@ function ReenviarEmail({
         Anota o reenvio no histórico e abre o e-mail de novo, com a data{" "}
         <strong className="font-medium tabular">{formatarData(item.data_liberacao_proposta)}</strong>. O prazo do
         QSMS não recomeça.
-        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)}, enviada junto.</>}
+        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)} (enviado junto).</>}
       </Contexto>
 
       <Rodape rotulo="Registrar e abrir e-mail" ocupado="Registrando…" pendente={pendente} estado={estado} />

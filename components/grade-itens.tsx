@@ -20,15 +20,16 @@ import { ETAPAS_ABERTAS } from "@/lib/regras-dashboard";
 import { BUCKET_FOTOS } from "@/lib/storage";
 import {
   ETAPA_ROTULO,
-  DONO_ROTULO,
   STATUS_ROTULO,
   ORDEM_STATUS,
   formatarData,
+  formatarDiaMes,
   formatarHora,
   prazoAgendamento,
+  exameFeitoSemAso,
+  diasParadosTexto,
   avisoJanelaUtil,
   textoFaltam,
-  ehVezDe,
 } from "@/lib/dominio";
 import { SeloStatus } from "@/components/selo-status";
 import { Vazio } from "@/components/aviso";
@@ -315,6 +316,7 @@ export function GradeItens({
                     {cabecalho("status", "Status")}
                     <th scope="col">Faltam</th>
                     {abaAgendado && <th scope="col">Agendado para</th>}
+                    <th scope="col">Parado há</th>
                     <th scope="col">Etapa</th>
                     <th scope="col" className="text-right">Ação</th>
                   </tr>
@@ -324,7 +326,6 @@ export function GradeItens({
                     <LinhaItem
                       key={item.item_id}
                       item={item}
-                      papel={escopo.papel}
                       fotoUrl={fotos[item.foto_url ?? ""]}
                       aoConcluirAcao={aoConcluirAcao}
                       mostrarAgendamento={abaAgendado}
@@ -421,18 +422,17 @@ function janelaDePaginas(atual: number, ultima: number): number[] {
  * ASO e AVP, e o mesmo nome pode aparecer duas vezes.
  *
  * Desde 13/11 a última coluna traz o botão do próximo passo da etapa e o menu
- * com o resto (components/radar/botao-acao-linha.tsx). O responsável pela
- * etapa vai sob o nome dela, em grafite: é informação, não semáforo.
+ * com o resto (components/radar/botao-acao-linha.tsx). Sob o nome da etapa vão as
+ * pistas da espera (exame feito sem ASO, data que o QSMS sugeriu ou que foi
+ * enviada), em grafite: é informação, não semáforo.
  */
 function LinhaItem({
   item,
-  papel,
   fotoUrl,
   aoConcluirAcao,
   mostrarAgendamento = false,
 }: {
   item: ItemAberto;
-  papel: Papel;
   fotoUrl?: string;
   aoConcluirAcao: AoConcluir;
   /** Aba Agendado: coluna com a data marcada e quantos dias faltam. */
@@ -441,11 +441,11 @@ function LinhaItem({
   const janela = avisoJanelaUtil(item);
   const status = item.status as StatusConformidade;
   const faltam = textoFaltam(status, item.dias_restantes);
-  // A etiqueta do responsável acende (petróleo cheio) quando a vez é de quem olha.
-  const minha = ehVezDe(papel, item.dono);
   // Exame marcado para amanhã: a linha fica vermelha em qualquer aba, para o
   // supervisor não esquecer de mandar o colaborador à clínica.
   const agenda = item.etapa === "agendado" ? prazoAgendamento(item.data_agendada) : null;
+  // Exame já passou e o ASO não chegou: estilo `agenda-prazo` (grafite), nunca semáforo.
+  const semAso = exameFeitoSemAso(item.etapa, item.data_agendada);
   return (
     <tr className={agenda?.amanha ? "linha--amanha" : undefined}>
       <td className="td-colaborador">
@@ -488,18 +488,23 @@ function LinhaItem({
           )}
         </td>
       )}
+      <td className="tabular text-label" data-rotulo="Parado há">
+        <span className="dias-parados" data-estourado={item.sla_estourado}>
+          {diasParadosTexto(item.dias_parados)}
+        </span>
+      </td>
       <td className="text-label" data-rotulo="Etapa">
         <span className="block font-medium">{ETAPA_ROTULO[item.etapa]}</span>
-        {item.dono !== "ninguem" && (
-          <span className="block mt-0.5">
-            <span
-              className={`etiqueta ${minha ? "etiqueta--minha" : "etiqueta--neutra"}`}
-              title="Quem faz o próximo passo"
-            >
-              <span className="sr-only">Responsável: </span>
-              {DONO_ROTULO[item.dono]}
-            </span>
+        {semAso && (
+          <span className="block mt-0.5 agenda-prazo">
+            Exame feito? Falta o ASO · há {semAso.dias} {semAso.dias === 1 ? "dia" : "dias"}
           </span>
+        )}
+        {item.etapa === "confirmando_supervisor" && item.data_sugerida_qsms && (
+          <span className="block mt-0.5 agenda-prazo">QSMS sugeriu {formatarDiaMes(item.data_sugerida_qsms)}</span>
+        )}
+        {item.etapa === "data_proposta" && item.data_liberacao_proposta && (
+          <span className="block mt-0.5 agenda-prazo">Enviada {formatarDiaMes(item.data_liberacao_proposta)}</span>
         )}
       </td>
       <td className="td-acao">

@@ -8,6 +8,7 @@ import {
   filtrosGesetParaBusca,
   totalDePaginas,
   montarConsultaGeset,
+  agruparPorColaborador,
   buscarPendenciasGeset,
   contarPendenciasGeset,
 } from "../lib/consulta-geset.ts";
@@ -102,13 +103,14 @@ caso("páginas: 0 linhas = 1 página; 25 = 1; 26 = 2; 73 = 3", () => {
 });
 
 // --- montarConsultaGeset ---------------------------------------------------
-caso("consulta: view certa, contagem exata, vencimento depois nome, 25 por página", () => {
+caso("consulta: view certa, contagem exata, agrupada por colaborador (nome, id), vencimento, 25 por página", () => {
   const c = clienteFalso();
   montarConsultaGeset(c, {});
   assert.deepEqual(c.chamadas[0], ["from", "vw_pendencias_geset"]);
   assert.deepEqual(c.chamadas[1], ["select", "*", { count: "exact" }]);
-  assert.deepEqual(c.chamadas[2], ["order", "data_vencimento", { ascending: true }]);
-  assert.deepEqual(c.chamadas[3], ["order", "nome", { ascending: true }]);
+  assert.deepEqual(c.chamadas[2], ["order", "nome", { ascending: true }]);
+  assert.deepEqual(c.chamadas[3], ["order", "colaborador_id", { ascending: true }]);
+  assert.deepEqual(c.chamadas[4], ["order", "data_vencimento", { ascending: true }]);
   assert.deepEqual(c.chamadas.at(-1), ["range", 0, 24]);
 });
 caso("consulta: página 3 pede 50–74", () => {
@@ -138,11 +140,48 @@ caso("consulta: sem filtros não filtra", () => {
   assert.ok(!c.chamadas.some((x) => ["eq", "ilike", "or"].includes(x[0])));
 });
 
+// --- agruparPorColaborador -------------------------------------------------
+const L = (evento_id, colaborador_id, nome, requisito) => ({
+  evento_id,
+  colaborador_id,
+  nome,
+  requisito,
+  matricula: 1,
+  cargo: null,
+  data_documento: "2026-12-01",
+  data_vencimento: "2027-12-01",
+  dias_restantes: 362,
+  foto_url: null,
+  supervisor_nome: null,
+  geset_cobrado_em: null,
+  dias_desde_conclusao: 3,
+});
+caso("agrupar: um grupo por colaborador, na ordem de chegada, com todos os eventos", () => {
+  const grupos = agruparPorColaborador([
+    L("e1", "c1", "Ana", "ASO Periódico"),
+    L("e2", "c1", "Ana", "Avaliação Psicossocial (AVP)"),
+    L("e3", "c2", "Bia", "ASO Periódico"),
+  ]);
+  assert.equal(grupos.length, 2);
+  assert.equal(grupos[0].colaborador_id, "c1");
+  assert.deepEqual(grupos[0].linhas.map((l) => l.evento_id), ["e1", "e2"]);
+  assert.deepEqual(grupos[0].eventoIds, ["e1", "e2"]);
+  assert.deepEqual(grupos[1].eventoIds, ["e3"]);
+});
+caso("agrupar: lista vazia dá nenhum grupo", () => assert.deepEqual(agruparPorColaborador([]), []));
+
 // --- buscarPendenciasGeset -------------------------------------------------
 caso("buscar: devolve linhas e total", async () => {
   const c = clienteFalso({ data: [{ evento_id: "a" }], error: null, count: 73 });
   const r = await buscarPendenciasGeset(c, {});
   assert.deepEqual(r, { linhas: [{ evento_id: "a" }], total: 73, erro: null });
+});
+caso("buscar: as linhas trazem geset_cobrado_em e dias_desde_conclusao", async () => {
+  const linha = { ...L("e1", "c1", "Ana", "ASO Periódico"), geset_cobrado_em: "2026-12-02T15:00:00Z", dias_desde_conclusao: 5 };
+  const c = clienteFalso({ data: [linha], error: null, count: 1 });
+  const r = await buscarPendenciasGeset(c, {});
+  assert.equal(r.linhas[0].geset_cobrado_em, "2026-12-02T15:00:00Z");
+  assert.equal(r.linhas[0].dias_desde_conclusao, 5);
 });
 caso("buscar: erro vira mensagem, não zero silencioso", async () => {
   const c = clienteFalso({ data: null, error: { message: "falhou" }, count: null });

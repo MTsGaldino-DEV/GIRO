@@ -763,9 +763,10 @@ select.field:disabled { opacity: 0.55; cursor: not-allowed; }
 }
 
 /* A fila do GESET tem menos colunas que o Radar: não precisa dos 1000px. A
-   tabela rola dentro do próprio wrapper (overflow-x-auto), nunca a página. */
+   tabela rola dentro do próprio wrapper (overflow-x-auto), nunca a página.
+   Com "Concluído há", "Última cobrança" e os dois botões, sobe para 1100px. */
 .tabela--geset {
-  min-width: 820px;
+  min-width: 1100px;
 }
 
 /* Abas da página do colaborador.

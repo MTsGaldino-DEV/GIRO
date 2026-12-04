@@ -26,11 +26,9 @@ import {
   percentual,
   pessoasEmDia,
   podeEscolherEquipe,
-  porResponsavel,
   primeiroDiaDoMes,
   resolverEscopoDashboard,
   resumirPorPessoa,
-  totalPorDono,
   type ParametroUrl,
 } from "@/lib/regras-dashboard";
 import { hojeIso } from "@/lib/dominio";
@@ -41,7 +39,6 @@ import type { PontoMes } from "@/components/grafico-conclusoes";
 import { CartoesSemaforo } from "@/components/dashboard/cartoes-semaforo";
 import { CartoesProcesso } from "@/components/dashboard/cartoes-processo";
 import { PorEtapa } from "@/components/dashboard/por-etapa";
-import { PorResponsavel } from "@/components/dashboard/por-responsavel";
 import { MaisProximos } from "@/components/dashboard/mais-proximos";
 import { OutrasMetricas } from "@/components/dashboard/outras-metricas";
 import { DetalheDashboard, tituloDetalhe } from "@/components/dashboard/detalhe";
@@ -131,7 +128,6 @@ export default async function Dashboard({
       : conclusoesPorMes(concluidos.linhas.map((c) => c.data_documento), hoje, MESES);
   const concluidosMes = concluidos.linhas.filter((c) => c.data_documento >= inicioMes);
   const idsRadar = falhas.radar ? null : new Set(radar.linhas.map((r) => r.item_id));
-  const responsaveis = falhas.itens ? null : porResponsavel(itens.linhas);
 
   const etapaPorRequisito = new Map(itens.linhas.map((i) => [`${i.colaborador_id}|${i.tipo_requisito_id}`, i.etapa]));
   const proximos = falhas.status
@@ -196,7 +192,7 @@ export default async function Dashboard({
 
       {/* Duas colunas independentes (não linhas de grade): cada cartão sobe até o
           de cima, sem o buraco que a linha deixava quando um lado era curto (ex.:
-          uma etapa só ao lado de oito responsáveis). No celular, `contents` desfaz
+          uma etapa só ao lado de várias métricas). No celular, `contents` desfaz
           as colunas e `order` mantém a sequência de leitura de antes. */}
       <div className="flex flex-col gap-5 mb-5 lg:flex-row lg:items-stretch">
         <div className="contents lg:flex lg:flex-col lg:gap-5 lg:flex-1 lg:min-w-0">
@@ -208,9 +204,6 @@ export default async function Dashboard({
           </div>
         </div>
         <div className="contents lg:flex lg:flex-col lg:gap-5 lg:flex-1 lg:min-w-0">
-          <div className="order-2 lg:order-none min-w-0">
-            <PorResponsavel donos={etapas ? totalPorDono(etapas) : null} linhas={responsaveis} escopo={escopo} ativo={ativo} />
-          </div>
           <div className="order-4 lg:order-none min-w-0">
             <OutrasMetricas
               emDia={contagem ? percentual(pessoasEmDia(contagem), contagem.total) : null}
@@ -228,7 +221,7 @@ export default async function Dashboard({
       </div>
 
       <DetalheDashboard
-        titulo={chave ? tituloDetalhe(chave, responsaveis ?? []) : null}
+        titulo={chave ? tituloDetalhe(chave) : null}
         detalhe={detalhe}
         indisponivel={chave ? detalheIndisponivel(chave, falhas) : false}
         escopo={escopo}

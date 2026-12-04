@@ -2,13 +2,12 @@ import Link from "next/link";
 import { Vazio } from "@/components/aviso";
 import { SeloStatus } from "@/components/selo-status";
 import { BotaoNomeColaborador } from "@/components/perfil/botao-nome";
-import { DONO_ROTULO, ETAPA_ROTULO, formatarData } from "@/lib/dominio";
+import { ETAPA_ROTULO, formatarData } from "@/lib/dominio";
 import {
   hrefDashboard,
   type ChaveDetalhe,
   type Detalhe,
   type EscopoDashboard,
-  type LinhaResponsavel,
 } from "@/lib/regras-dashboard";
 import { ROTULO_SEMAFORO } from "./cartoes-semaforo";
 import { RolarAteDetalhe } from "./rolar-ate-detalhe";
@@ -23,16 +22,12 @@ const SIMPLES: Record<string, string> = {
   em_dia: "Pessoas em dia (não vencidas nem sem registro)",
 };
 
-export function tituloDetalhe(chave: ChaveDetalhe, responsaveis: LinhaResponsavel[]): string {
+export function tituloDetalhe(chave: ChaveDetalhe): string {
   switch (chave.tipo) {
     case "status":
       return ROTULO_SEMAFORO[chave.status];
     case "etapa":
       return `Etapa: ${ETAPA_ROTULO[chave.etapa]}`;
-    case "dono":
-      return chave.dono === "qsms" ? "Com o QSMS" : "Com a supervisão";
-    case "responsavel":
-      return `Com ${responsaveis.find((r) => r.id === chave.id)?.nome ?? "o responsável"}`;
     default:
       return SIMPLES[chave.tipo];
   }
@@ -99,7 +94,6 @@ export function DetalheDashboard({
                 <th scope="col">Supervisor</th>
                 <th scope="col">{tipo === "eventos" ? "Documento" : "Situação"}</th>
                 {tipo !== "eventos" && <th scope="col">Etapa</th>}
-                {tipo === "itens" && <th scope="col">Com quem</th>}
                 {tipo === "itens" && <th scope="col">Dias na etapa</th>}
               </tr>
             </thead>
@@ -121,7 +115,6 @@ export function DetalheDashboard({
                     )}
                   </td>
                   {tipo !== "eventos" && <td className="text-ink-muted">{l.etapa ? ETAPA_ROTULO[l.etapa] : "—"}</td>}
-                  {tipo === "itens" && <td className="text-ink-muted">{l.dono ? DONO_ROTULO[l.dono] : "—"}</td>}
                   {tipo === "itens" && <td>{l.diasParados ?? "—"}</td>}
                 </tr>
               ))}

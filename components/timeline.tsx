@@ -45,10 +45,14 @@ export function Timeline({ entradas }: { entradas: EntradaHistorico[] }) {
             {entrada.etapa_de === null ? (
               <span className="font-medium">Item criado em {ETAPA_ROTULO[entrada.etapa_para]}</span>
             ) : entrada.etapa_de === entrada.etapa_para ? (
-              // Ação registrada dentro da etapa — informar os dados ao
-              // supervisor, por exemplo. "Agendado → Agendado" não é uma
-              // transição, é ruído: aqui só o rótulo da etapa.
-              <span className="font-medium">Em {ETAPA_ROTULO[entrada.etapa_para]}</span>
+              // Mesma etapa de origem e destino: não é transição, é anotação
+              // (reenvio de e-mail, andamento da tratativa). O texto e o autor
+              // aparecem logo abaixo.
+              <>
+                <span className="font-medium">Anotação</span>
+                <span className="mx-1.5 text-ink-faint" aria-hidden>·</span>
+                <span className="text-ink-muted">{ETAPA_ROTULO[entrada.etapa_para]}</span>
+              </>
             ) : (
               <>
                 <span className="text-ink-muted">{ETAPA_ROTULO[entrada.etapa_de]}</span>

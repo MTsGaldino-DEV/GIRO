@@ -6,6 +6,7 @@ import { useFormStatus } from "react-dom";
 import { criarClienteNavegador } from "@/lib/supabase/browser";
 import {
   POR_PAGINA_GESET,
+  agruparPorColaborador,
   buscarPendenciasGeset,
   filtrosGesetParaBusca,
   totalDePaginas,
@@ -13,8 +14,10 @@ import {
   type PaginaGeset,
 } from "@/lib/consulta-geset";
 import { BUCKET_FOTOS } from "@/lib/storage";
-import { formatarData } from "@/lib/dominio";
-import { marcarGeset } from "@/app/(app)/qsms/geset-acoes";
+import { diasParadosTexto, formatarData, formatarDataFuso } from "@/lib/dominio";
+import { cobrarQsms, marcarGeset } from "@/app/(app)/qsms/geset-acoes";
+import { EmailPronto } from "@/components/email-pronto";
+import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 import { AvatarColaborador } from "@/components/avatar-colaborador";
 import { Vazio } from "@/components/aviso";
 import { BotaoNomeColaborador } from "@/components/perfil/botao-nome";
@@ -31,7 +34,7 @@ function janelaDePaginas(atual: number, ultima: number): number[] {
 }
 
 type Aviso =
-  | { tipo: "ok"; mensagem: string; desfazer?: { eventoId: string; nome: string } }
+  | { tipo: "ok"; mensagem: string; desfazer?: { eventoId: string; nome: string }; email?: EmailProntoDados }
   | { tipo: "erro"; mensagem: string };
 
 /**
@@ -149,6 +152,35 @@ export function ListaGeset({
     await buscar(filtrosAtuais.current);
   }
 
+  /**
+   * "Cobrar QSMS": grava a data da cobrança e abre o e-mail com todos os
+   * documentos pendentes do colaborador. O e-mail fica no aviso da lista (a
+   * linha pode mudar quando a consulta refaz), com reabrir e copiar o texto.
+   */
+  async function cobrar(colaboradorId: string, eventoIds: string[]) {
+    const dados = new FormData();
+    dados.set("colaborador_id", colaboradorId);
+    for (const id of eventoIds) dados.append("evento_ids", id);
+
+    let resultado: Awaited<ReturnType<typeof cobrarQsms>>;
+    try {
+      resultado = await cobrarQsms(null, dados);
+    } catch {
+      resultado = { ok: false, erro: "Não foi possível registrar agora. Tente de novo." };
+    }
+    if (!resultado.ok) {
+      setAviso({ tipo: "erro", mensagem: resultado.erro });
+      return;
+    }
+
+    focarAvisoSePerdido.current = true;
+    setAviso({ tipo: "ok", mensagem: resultado.mensagem, email: resultado.email });
+    // O registro já está gravado: abrir o e-mail é o passo seguinte, no Outlook de quem clicou.
+    if (resultado.email) window.location.href = resultado.email.href;
+    router.refresh();
+    await buscar(filtrosAtuais.current);
+  }
+
   // Busca com 300 ms de espera depois da última tecla.
   const [texto, setTexto] = useState(filtros.busca ?? "");
   useEffect(() => {
@@ -159,6 +191,12 @@ export function ListaGeset({
     );
     return () => clearTimeout(espera);
   }, [texto, filtros.busca]);
+
+  // A consulta vem agrupada por colaborador: "Cobrar QSMS" leva todos os
+  // documentos pendentes dele que estão na página.
+  const eventosDoColaborador = new Map(
+    agruparPorColaborador(pagina.linhas).map((g) => [g.colaborador_id, g.eventoIds])
+  );
 
   const paginaAtual = Math.max(1, Number(filtros.pagina) || 1);
   const ultimaPagina = totalDePaginas(pagina.total);
@@ -226,7 +264,10 @@ export function ListaGeset({
       <div ref={avisoRef} tabIndex={-1} role="status" className="outline-none">
         {aviso?.tipo === "ok" && (
           <div className="card mb-4 flex flex-wrap items-center justify-between gap-3 text-label">
-            <span>{aviso.mensagem}</span>
+            <div className="grid gap-2 min-w-0">
+              <span>{aviso.mensagem}</span>
+              {aviso.email && <EmailPronto email={aviso.email} />}
+            </div>
             <span className="flex gap-2 shrink-0">
               {aviso.desfazer && (
                 <FormularioDesfazer
@@ -270,6 +311,8 @@ export function ListaGeset({
                   <th scope="col">Supervisor</th>
                   <th scope="col">Documento</th>
                   <th scope="col">Vencimento</th>
+                  <th scope="col">Concluído há</th>
+                  <th scope="col">Última cobrança</th>
                   <th scope="col" className="text-right">Ação</th>
                 </tr>
               </thead>
@@ -280,6 +323,7 @@ export function ListaGeset({
                     linha={linha}
                     fotoUrl={fotos[linha.foto_url ?? ""]}
                     aoMarcar={() => executar(linha.evento_id, linha.nome, true)}
+                    aoCobrar={() => cobrar(linha.colaborador_id, eventosDoColaborador.get(linha.colaborador_id) ?? [linha.evento_id])}
                   />
                 ))}
               </tbody>
@@ -347,10 +391,12 @@ function LinhaGeset({
   linha,
   fotoUrl,
   aoMarcar,
+  aoCobrar,
 }: {
   linha: PendenciaGeset;
   fotoUrl?: string;
   aoMarcar: () => Promise<void>;
+  aoCobrar: () => Promise<void>;
 }) {
   return (
     <tr>
@@ -372,14 +418,37 @@ function LinhaGeset({
       </td>
       <td className="tabular">{formatarData(linha.data_documento)}</td>
       <td className="tabular">{formatarData(linha.data_vencimento)}</td>
+      <td className="tabular text-label">{diasParadosTexto(linha.dias_desde_conclusao)}</td>
+      <td className="tabular text-label">
+        {linha.geset_cobrado_em ? (
+          formatarDataFuso(linha.geset_cobrado_em)
+        ) : (
+          <span className="text-ink-faint">Nunca</span>
+        )}
+      </td>
       <td>
         {/* `action` com função: o React roda numa transição e `useFormStatus`
             enxerga o envio até a lista ser refeita. */}
-        <form action={aoMarcar} className="flex justify-end">
-          <BotaoMarcar nome={linha.nome} requisito={linha.requisito} />
-        </form>
+        <div className="flex flex-wrap justify-end gap-2">
+          <form action={aoCobrar}>
+            <BotaoCobrar nome={linha.nome} />
+          </form>
+          <form action={aoMarcar}>
+            <BotaoMarcar nome={linha.nome} requisito={linha.requisito} />
+          </form>
+        </div>
       </td>
     </tr>
+  );
+}
+
+function BotaoCobrar({ nome }: { nome: string }) {
+  const { pending } = useFormStatus();
+  return (
+    <button type="submit" className="btn btn--secondary btn--sm" disabled={pending} aria-busy={pending}>
+      {pending ? "Cobrando…" : "Cobrar QSMS"}
+      <span className="sr-only"> — {nome}</span>
+    </button>
   );
 }
 

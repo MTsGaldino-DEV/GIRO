@@ -70,15 +70,7 @@ export type ChaveDetalhe =
   | { tipo: (typeof SIMPLES)[number] }
   /** Pessoas em dia: todas menos vencido e sem registro (ver `pessoasEmDia`). */
   | { tipo: "em_dia" }
-  | { tipo: "etapa"; etapa: Etapa }
-  | { tipo: "dono"; dono: "supervisor" | "qsms" }
-  /** Responsável: id do supervisor, "sem-supervisor" ou "qsms". */
-  | { tipo: "responsavel"; id: string };
-
-export const SEM_SUPERVISOR = "sem-supervisor";
-export const RESPONSAVEL_QSMS = "qsms";
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  | { tipo: "etapa"; etapa: Etapa };
 
 /** Valor da URL → chave. Qualquer coisa fora do previsto vira `null` (sem lista). */
 export function lerDetalhe(parametro: ParametroUrl): ChaveDetalhe | null {
@@ -95,13 +87,6 @@ export function lerDetalhe(parametro: ParametroUrl): ChaveDetalhe | null {
     const etapa = valor.slice(6);
     return (ETAPAS_ABERTAS as readonly string[]).includes(etapa) ? { tipo: "etapa", etapa: etapa as Etapa } : null;
   }
-  if (valor === "dono-supervisor" || valor === "dono-qsms") {
-    return { tipo: "dono", dono: valor.slice(5) as "supervisor" | "qsms" };
-  }
-  if (valor.startsWith("resp-")) {
-    const id = valor.slice(5);
-    if (id === RESPONSAVEL_QSMS || id === SEM_SUPERVISOR || UUID.test(id)) return { tipo: "responsavel", id };
-  }
   return null;
 }
 
@@ -111,10 +96,6 @@ export function detalheParaTexto(chave: ChaveDetalhe): string {
       return chave.status;
     case "etapa":
       return `etapa-${chave.etapa}`;
-    case "dono":
-      return `dono-${chave.dono}`;
-    case "responsavel":
-      return `resp-${chave.id}`;
     default:
       return chave.tipo;
   }
@@ -270,44 +251,6 @@ export function contarPorEtapa(itens: readonly ItemDashboard[]): LinhaEtapa[] {
   return agruparEtapas([...mapa.values()]);
 }
 
-export function totalPorDono(etapas: readonly LinhaEtapa[]): { supervisor: number; qsms: number } {
-  const r = { supervisor: 0, qsms: 0 };
-  for (const e of etapas) if (e.dono === "supervisor" || e.dono === "qsms") r[e.dono] += e.quantidade;
-  return r;
-}
-
-export interface LinhaResponsavel {
-  /** id do supervisor, "sem-supervisor" ou "qsms". */
-  id: string;
-  nome: string;
-  emMaos: number;
-  vencidos: number;
-  parados: number;
-}
-
-/** Com quem está a bola: o supervisor da equipe quando a etapa é da supervisão; o QSMS quando é dele. */
-function responsavelDe(i: ItemDashboard): { id: string; nome: string } {
-  if (i.dono === "qsms") return { id: RESPONSAVEL_QSMS, nome: "QSMS" };
-  return i.supervisor_id ? { id: i.supervisor_id, nome: i.supervisor_nome ?? "Supervisor" } : { id: SEM_SUPERVISOR, nome: "Sem supervisor" };
-}
-
-/** Uma linha por responsável; as linhas somam o total de itens abertos. QSMS por último. */
-export function porResponsavel(itens: readonly ItemDashboard[]): LinhaResponsavel[] {
-  const mapa = new Map<string, LinhaResponsavel>();
-  for (const i of itens) {
-    const { id, nome } = responsavelDe(i);
-    const l = mapa.get(id) ?? { id, nome, emMaos: 0, vencidos: 0, parados: 0 };
-    l.emMaos++;
-    if (i.status === "vencido") l.vencidos++;
-    if (i.sla_estourado) l.parados++;
-    mapa.set(id, l);
-  }
-  return [...mapa.values()].sort((a, b) => {
-    if ((a.id === RESPONSAVEL_QSMS) !== (b.id === RESPONSAVEL_QSMS)) return a.id === RESPONSAVEL_QSMS ? 1 : -1;
-    return b.emMaos - a.emMaos || a.nome.localeCompare(b.nome, "pt-BR");
-  });
-}
-
 export function mediaDiasParados(itens: readonly Pick<ItemDashboard, "dias_parados">[]): number | null {
   if (itens.length === 0) return null;
   return Math.round(itens.reduce((s, i) => s + i.dias_parados, 0) / itens.length);
@@ -436,7 +379,6 @@ export interface LinhaDetalhe {
   status: StatusConformidade | null;
   dias: number | null;
   etapa: Etapa | null;
-  dono: Dono | null;
   diasParados: number | null;
   /** Data do documento (só em concluídos). */
   data: string | null;
@@ -460,7 +402,6 @@ function linhaDeItem(i: ItemDashboard): LinhaDetalhe {
     status: i.status,
     dias: i.dias_restantes,
     etapa: i.etapa,
-    dono: i.dono,
     diasParados: i.dias_parados,
     data: null,
   };
@@ -476,10 +417,6 @@ function filtroItens(chave: ChaveDetalhe, idsRadar: ReadonlySet<string> | null):
       return (i) => i.sla_estourado;
     case "etapa":
       return (i) => i.etapa === chave.etapa;
-    case "dono":
-      return (i) => i.dono === chave.dono;
-    case "responsavel":
-      return (i) => responsavelDe(i).id === chave.id;
     default:
       return () => true;
   }
@@ -503,7 +440,6 @@ export function montarDetalhe(chave: ChaveDetalhe, dados: DadosDetalhe): Detalhe
           status: p.status,
           dias: p.dias_restantes,
           etapa: item?.etapa ?? null,
-          dono: item?.dono ?? null,
           diasParados: item?.dias_parados ?? null,
           data: null,
         };
@@ -523,7 +459,6 @@ export function montarDetalhe(chave: ChaveDetalhe, dados: DadosDetalhe): Detalhe
         status: null,
         dias: null,
         etapa: null,
-        dono: null,
         diasParados: null,
         data: e.data_documento,
       }));

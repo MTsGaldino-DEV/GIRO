@@ -9,7 +9,14 @@ import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
  * texto se o `mailto:` não abriu, e avisar quando o e-mail do QSMS não está
  * configurado. Sem cor de semáforo: o aviso é neutro.
  */
-export function EmailPronto({ email }: { email: EmailProntoDados }) {
+export function EmailPronto({
+  email,
+  rotuloAbrir = "Abrir e-mail de novo",
+}: {
+  email: EmailProntoDados;
+  /** Texto do link que abre o `mailto:`. */
+  rotuloAbrir?: string;
+}) {
   const [copiado, setCopiado] = useState(false);
   const [falhouCopia, setFalhouCopia] = useState(false);
 
@@ -29,7 +36,7 @@ export function EmailPronto({ email }: { email: EmailProntoDados }) {
     <div className="grid gap-2">
       {email.semDestinatario && <Aviso>Configure o e-mail do QSMS em Administração → Configurações.</Aviso>}
       <div className="flex flex-wrap items-center gap-3 text-label">
-        <a href={email.href}>Abrir e-mail de novo</a>
+        <a href={email.href}>{rotuloAbrir}</a>
         <button type="button" className="btn btn--secondary" onClick={copiar}>
           Copiar texto
         </button>

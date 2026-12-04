@@ -759,32 +759,39 @@ export async function carregarEnvio(
 
 /**
  * Monta o e-mail do lote com os dados da view (sem CPF). `null` se a leitura
- * falhar: o registro já foi gravado e a tela avisa que o e-mail não saiu pronto.
+ * falhar, se `montar` devolver `null` ou se qualquer passo lançar: o registro já
+ * foi gravado e a tela avisa que o e-mail não saiu pronto.
  */
 async function emailDoLote(
   supabase: Supabase,
   ids: string[],
-  montar: (c: DadosColaboradorEmail, exames: string[], dataEnviada: string | null) => Mensagem
+  montar: (c: DadosColaboradorEmail, exames: string[], dataEnviada: string | null) => Mensagem | null
 ): Promise<EmailPronto | null> {
-  const { data, error } = await supabase
-    .from("vw_itens_abertos")
-    .select("nome, matricula, cargo, polo, local, requisito, data_liberacao_proposta")
-    .in("item_id", ids);
-  if (error || !data || data.length === 0) return null;
+  try {
+    const { data, error } = await supabase
+      .from("vw_itens_abertos")
+      .select("nome, matricula, cargo, polo, local, requisito, data_liberacao_proposta")
+      .in("item_id", ids);
+    if (error || !data || data.length === 0) return null;
 
-  const linhas = [...data].sort((a, b) => a.requisito.localeCompare(b.requisito, "pt-BR"));
-  const primeira = linhas[0];
-  const colaborador: DadosColaboradorEmail = {
-    nome: primeira.nome,
-    matricula: primeira.matricula,
-    cargo: primeira.cargo,
-    polo: primeira.polo,
-    local: primeira.local,
-  };
-  const exames = linhas.map((l) => ITENS_NO_ENVIO[l.requisito] ?? l.requisito);
+    const linhas = [...data].sort((a, b) => a.requisito.localeCompare(b.requisito, "pt-BR"));
+    const primeira = linhas[0];
+    const colaborador: DadosColaboradorEmail = {
+      nome: primeira.nome,
+      matricula: primeira.matricula,
+      cargo: primeira.cargo,
+      polo: primeira.polo,
+      local: primeira.local,
+    };
+    const exames = linhas.map((l) => ITENS_NO_ENVIO[l.requisito] ?? l.requisito);
 
-  const destino = await buscarDestinoQsms(supabase);
-  return prepararEmail(destino, montar(colaborador, exames, primeira.data_liberacao_proposta));
+    const mensagem = montar(colaborador, exames, primeira.data_liberacao_proposta);
+    if (!mensagem) return null;
+    const destino = await buscarDestinoQsms(supabase);
+    return prepararEmail(destino, mensagem);
+  } catch {
+    return null;
+  }
 }
 
 const SEM_EMAIL =
@@ -984,12 +991,17 @@ export async function reenviarEmailQsms(_anterior: Acao | null, formData: FormDa
   ids.forEach((id) => revalidarPaineis(id));
 
   // A data é a que já está no item (o reenvio não muda nada além do histórico).
+  // Sem data enviada não se inventa uma: o e-mail não é montado.
   const email = await emailDoLote(supabase, ids, (c, exames, enviada) =>
-    emailDataQsms(c, exames, enviada ?? hojeIso())
+    enviada ? emailDataQsms(c, exames, enviada) : null
   );
   return email
     ? { ok: true, mensagem: "Reenvio anotado no histórico. O e-mail está pronto para enviar.", email }
-    : { ok: true, mensagem: "Reenvio anotado no histórico." + SEM_EMAIL };
+    : {
+        ok: true,
+        mensagem:
+          "Reenvio anotado no histórico. Não foi possível montar o e-mail (sem data enviada ao QSMS ou falha na leitura): avise o QSMS por fora.",
+      };
 }
 
 // ---------------------------------------------------------------------------

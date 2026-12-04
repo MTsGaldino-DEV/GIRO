@@ -6,7 +6,6 @@ import { Aviso, Vazio } from "@/components/aviso";
 import {
   ETAPA_ROTULO,
   ETAPA_ACAO,
-  DONO_ROTULO,
   SITUACAO_ROTULO,
   TIPO_AUSENCIA_ROTULO,
   formatarData,
@@ -111,7 +110,6 @@ export function AbaVisaoGeral({ resumo }: { resumo: ResumoColaborador }) {
           <>
             <dl className="grid gap-x-6 gap-y-3 grid-cols-2 sm:grid-cols-3 m-0">
               <Campo rotulo="Etapa">{ETAPA_ROTULO[item.etapa]}</Campo>
-              <Campo rotulo="Com quem">{DONO_ROTULO[item.dono]}</Campo>
               <Campo rotulo="Prazo da etapa">{formatarDataHora(item.sla_vence_em)}</Campo>
               <Campo rotulo="Vencimento">{formatarData(item.data_vencimento)}</Campo>
               <Campo rotulo="Último ASO">
