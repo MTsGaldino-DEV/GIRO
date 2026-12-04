@@ -29,7 +29,7 @@ export default async function PaginaSupervisores({
 }: {
   searchParams: Promise<{ busca?: string; cargo?: string; equipe?: string }>;
 }) {
-  const perfil = await exigirOperador();
+  await exigirOperador();
   const { busca, cargo, equipe } = await searchParams;
 
   const supabase = await criarClienteServidor();
@@ -40,18 +40,14 @@ export default async function PaginaSupervisores({
     .order("nome");
   const supervisores = (supervisoresBrutos ?? []) as Supervisor[];
 
-  // Nomes de supervisor da NEO sem vínculo: só QSMS e admin resolvem (supervisor nem vê a seção).
+  // Nomes de supervisor da NEO sem vínculo: todo operador resolve (0028).
   // Sem a tabela (0023 não aplicada) a consulta volta vazia e a seção some.
-  const podeVincularNomes = perfil.papel === "qsms" || perfil.papel === "admin";
-  let nomesSemVinculo: ReturnType<typeof estadoDaSincronizacao>["semVinculo"] = [];
-  if (podeVincularNomes) {
-    const { data: tentativas } = await supabase
-      .from("neo_sincronizacoes")
-      .select("iniciado_em, origem, erro, resumo")
-      .order("iniciado_em", { ascending: false })
-      .limit(10);
-    nomesSemVinculo = estadoDaSincronizacao((tentativas ?? []) as TentativaNeo[]).semVinculo;
-  }
+  const { data: tentativas } = await supabase
+    .from("neo_sincronizacoes")
+    .select("iniciado_em, origem, erro, resumo")
+    .order("iniciado_em", { ascending: false })
+    .limit(10);
+  const nomesSemVinculo = estadoDaSincronizacao((tentativas ?? []) as TentativaNeo[]).semVinculo;
 
   let consulta = supabase
     .from("colaboradores")
@@ -139,14 +135,12 @@ export default async function PaginaSupervisores({
                     </span>
                     <span className="etiqueta etiqueta--neutra tabular">{porSupervisor.get(s.id) ?? 0}</span>
                   </Link>
-                  {podeVincularNomes && (
-                    <BotaoExcluir
-                      acao={excluirSupervisor}
-                      id={s.id}
-                      nome={s.nome}
-                      confirmacao={`Excluir o supervisor ${s.nome}? As ${porSupervisor.get(s.id) ?? 0} pessoas da equipe dele ficam sem supervisor.`}
-                    />
-                  )}
+                  <BotaoExcluir
+                    acao={excluirSupervisor}
+                    id={s.id}
+                    nome={s.nome}
+                    confirmacao={`Excluir o supervisor ${s.nome}? As ${porSupervisor.get(s.id) ?? 0} pessoas da equipe dele ficam sem supervisor.`}
+                  />
                 </li>
               ))}
               <li className="mt-1 pt-1 border-t border-line">

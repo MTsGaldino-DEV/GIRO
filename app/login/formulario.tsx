@@ -7,7 +7,7 @@ import { entrar, type Acao } from "./acoes";
 import { MensagemErro } from "@/components/aviso";
 
 const MENSAGENS_ERRO: Record<string, string> = {
-  sem_perfil: "Seu e-mail não tem acesso liberado. Fale com o QSMS para ser cadastrado.",
+  sem_perfil: "Seu e-mail não tem acesso liberado. Fale com o administrador para ser cadastrado.",
 };
 
 const MENSAGENS_SUCESSO: Record<string, string> = {

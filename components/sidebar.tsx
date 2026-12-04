@@ -29,7 +29,18 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { COOKIE_SIDEBAR, descreverEmDia, iniciais, type ResumoEmDia } from "@/lib/sidebar";
+import {
+  COOKIE_SIDEBAR,
+  MENU_CONFERENCIA_ASO,
+  MENU_TRATAMENTO,
+  descreverEmDia,
+  iniciais,
+  rotuloDoPapel,
+  secoesDoPapel,
+  type NomeIconeMenu,
+  type ItemMenu,
+  type ResumoEmDia,
+} from "@/lib/sidebar";
 
 interface ItemNav {
   href: string;
@@ -49,81 +60,45 @@ interface SecaoNav {
   entradas: EntradaNav[];
 }
 
-const ITEM_DASHBOARD: ItemNav = {
-  href: "/dashboard",
-  rotulo: "Dashboard",
-  Icone: IconeDashboard,
+const ICONES: Record<NomeIconeMenu, ItemNav["Icone"]> = {
+  dashboard: IconeDashboard,
+  radar: IconeRadar,
+  colaboradores: IconeColaboradores,
+  base: IconeBase,
+  supervisores: IconeSupervisores,
+  ausencias: IconeAusencias,
+  usuarios: IconeUsuarios,
+  chave: IconeChave,
 };
-const ITEM_RADAR: ItemNav = {
-  href: "/radar",
-  rotulo: "Radar",
-  Icone: IconeRadar,
-  filhas: ["/qsms/item", "/supervisor/item"],
-};
-const ITEM_COLABORADORES: ItemNav = {
-  href: "/colaboradores",
-  rotulo: "Colaboradores",
-  Icone: IconeColaboradores,
-  filhas: ["/qsms/colaborador"],
-};
-const ITEM_SUPERVISORES: ItemNav = { href: "/qsms/supervisores", rotulo: "Supervisores", Icone: IconeSupervisores };
-const ITEM_AUSENCIAS: ItemNav = { href: "/qsms/ausencias", rotulo: "Ausências", Icone: IconeAusencias };
-const ITEM_USUARIOS: ItemNav = { href: "/admin/usuarios", rotulo: "Gestão de usuários", Icone: IconeUsuarios };
-const ITEM_CONFERENCIA_ASO: ItemNav = {
-  href: "/qsms/conferencia-aso",
-  rotulo: "Conferência de ASO",
-  Icone: IconeBase,
-};
-const ITEM_TRATAMENTO:ItemNav = { href: "/admin/tratamento", rotulo: "Tratamento", Icone: IconeChave };
-const ITEM_CONFIGURACOES: ItemNav = { href: "/admin/configuracoes", rotulo: "Configurações", Icone: IconeChave };
+
+function itemNav(item: ItemMenu): ItemNav {
+  return { href: item.href, rotulo: item.rotulo, Icone: ICONES[item.icone], filhas: item.filhas };
+}
 
 /**
- * Menu por papel (spec de 13/11, seção 5).
+ * Menu por papel (spec de 04/12, seção 5; regras em `lib/sidebar.ts`).
  *
  * O que se abre todo dia (Dashboard, Radar, Colaboradores) fica à vista, na
- * seção Operação. Cadastros e Administração são grupos na seção Gestão:
- * mexe-se neles quando algo mudou no mundo ou no acesso. O supervisor só
- * enxerga Operação; o QSMS acrescenta Cadastros; só o admin vê Administração.
+ * seção Operação. Cadastros e Administração são grupos na seção Gestão. Todo
+ * operador (supervisor, QSMS ou admin) vê Operação e Gestão; só o admin vê
+ * Administração.
  */
-function secoesDoPapel(papel: Perfil["papel"]): SecaoNav[] {
-  const operacao: SecaoNav = {
-    id: "operacao",
-    rotulo: "Operação",
-    entradas: [
-      { tipo: "link", item: ITEM_DASHBOARD },
-      { tipo: "link", item: ITEM_RADAR },
-      { tipo: "link", item: ITEM_COLABORADORES },
-    ],
-  };
-
-  if (papel === "supervisor") return [operacao];
-
-  const gestao: SecaoNav = {
-    id: "gestao",
-    rotulo: "Gestão",
-    entradas: [
-      { tipo: "link", item: ITEM_CONFERENCIA_ASO },
-      {
-        tipo: "grupo",
-        id: "cadastros",
-        rotulo: "Cadastros",
-        Icone: IconeBase,
-        itens: [ITEM_SUPERVISORES, ITEM_AUSENCIAS],
-      },
-    ],
-  };
-
-  if (papel === "admin") {
-    gestao.entradas.push({
-      tipo: "grupo",
-      id: "administracao",
-      rotulo: "Administração",
-      Icone: IconeUsuarios,
-      itens: [ITEM_USUARIOS, ITEM_TRATAMENTO, ITEM_CONFIGURACOES],
-    });
-  }
-
-  return [operacao, gestao];
+function secoesNav(papel: Perfil["papel"]): SecaoNav[] {
+  return secoesDoPapel(papel).map((secao) => ({
+    id: secao.id,
+    rotulo: secao.rotulo,
+    entradas: secao.entradas.map((entrada): EntradaNav =>
+      entrada.tipo === "link"
+        ? { tipo: "link", item: itemNav(entrada.item) }
+        : {
+            tipo: "grupo",
+            id: entrada.id,
+            rotulo: entrada.rotulo,
+            Icone: ICONES[entrada.icone],
+            itens: entrada.itens.map(itemNav),
+          }
+    ),
+  }));
 }
 
 /** Casa por segmento: "/qsms/colaborador" não acende para "/qsms/colaboradores-x". */
@@ -133,10 +108,6 @@ function casa(rota: string, pathname: string): boolean {
 
 function estaAtivo(item: ItemNav, pathname: string): boolean {
   return [item.href, ...(item.filhas ?? [])].some((rota) => casa(rota, pathname));
-}
-
-function rotuloDoPapel(papel: Perfil["papel"]): string {
-  return papel === "admin" ? "Administrador" : papel === "qsms" ? "QSMS" : "Supervisão";
 }
 
 /** Pendências por rota (hoje só o Tratamento); ausente ou 0 não mostra contador. */
@@ -423,7 +394,7 @@ function CorpoSidebar({
   emDia: ResumoEmDia | null;
 }) {
   const pathname = usePathname();
-  const secoes = secoesDoPapel(perfil.papel);
+  const secoes = secoesNav(perfil.papel);
   const idBase = useId();
 
   return (
@@ -498,15 +469,15 @@ export function Sidebar({
   recolhidaInicial?: boolean;
   /** Tarefas aguardando tratativa (só o admin recebe): vira contador no item Tratamento. */
   pendenciasTratamento?: number;
-  /** ASOs na fila de conferência manual (QSMS e admin): contador do item Conferência de ASO. */
+  /** ASOs na fila de conferência manual (todo operador): contador do item Conferência de ASO. */
   pendenciasConferenciaAso?: number;
   /** Resumo do anel "Em dia"; null (falha ou sem colaboradores) esconde o anel. */
   emDia?: ResumoEmDia | null;
 }) {
   const pathname = usePathname();
   const contadores: Contadores = {
-    [ITEM_TRATAMENTO.href]: pendenciasTratamento,
-    [ITEM_CONFERENCIA_ASO.href]: pendenciasConferenciaAso,
+    [MENU_TRATAMENTO.href]: pendenciasTratamento,
+    [MENU_CONFERENCIA_ASO.href]: pendenciasConferenciaAso,
   };
   const [gavetaAberta, setGavetaAberta] = useState(false);
   const [recolhida, setRecolhida] = useState(recolhidaInicial);

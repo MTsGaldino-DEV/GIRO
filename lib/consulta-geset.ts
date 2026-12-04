@@ -100,7 +100,7 @@ export interface GrupoGeset {
   /** Primeira linha do colaborador: traz nome, matrícula, cargo, foto e supervisor. */
   base: PendenciaGeset;
   linhas: PendenciaGeset[];
-  /** Todos os eventos do colaborador na página, para "Cobrar QSMS". */
+  /** Eventos do colaborador nesta página (a cobrança busca todos no servidor). */
   eventoIds: string[];
 }
 

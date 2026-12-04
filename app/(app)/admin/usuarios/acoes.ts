@@ -7,18 +7,15 @@ import { exigirAdmin } from "@/lib/perfil";
 
 export type Acao = { ok: true; mensagem: string } | { ok: false; erro: string };
 
-const esquemaUsuario = z
-  .object({
-    nome: z.string().trim().min(3, "Informe o nome completo."),
-    email: z.string().trim().toLowerCase().email("E-mail inválido."),
-    senha: z.string().min(8, "A senha temporária precisa ter ao menos 8 caracteres."),
-    papel: z.enum(["qsms", "supervisor", "admin"]),
-    supervisor_id: z.string().uuid().or(z.literal("")),
-  })
-  .refine((v) => v.papel !== "supervisor" || v.supervisor_id !== "", {
-    message: "Escolha o supervisor vinculado a este acesso.",
-    path: ["supervisor_id"],
-  });
+// Só "Operação" (supervisor) e admin são cadastrados na tela. O vínculo com um
+// supervisor é opcional: em branco, o acesso acompanha todas as equipes.
+const esquemaUsuario = z.object({
+  nome: z.string().trim().min(3, "Informe o nome completo."),
+  email: z.string().trim().toLowerCase().email("E-mail inválido."),
+  senha: z.string().min(8, "A senha temporária precisa ter ao menos 8 caracteres."),
+  papel: z.enum(["supervisor", "admin"]),
+  supervisor_id: z.string().uuid().or(z.literal("")),
+});
 
 /**
  * Cria usuário com senha temporária.
@@ -69,7 +66,7 @@ export async function criarUsuario(_anterior: Acao | null, formData: FormData): 
       email,
       nome,
       papel,
-      supervisor_id: papel === "supervisor" ? supervisor_id : null,
+      supervisor_id: papel === "supervisor" && supervisor_id !== "" ? supervisor_id : null,
       ativo: true,
     },
     { onConflict: "id" }

@@ -67,25 +67,26 @@ export async function marcarGeset(_anterior: Acao | null, formData: FormData): P
 
 const esquemaCobrar = z.object({
   colaborador_id: z.string().uuid("Colaborador inválido."),
-  evento_ids: z.array(z.string().uuid("Evento inválido.")).min(1, "Nada para cobrar.").max(20, "Eventos demais numa cobrança."),
 });
 
 type SupabaseServidor = Awaited<ReturnType<typeof criarClienteServidor>>;
 
-/** E-mail de cobrança com os dados da fila (sem CPF). `null` se a leitura falhar ou não houver pendência. */
+interface PendenciaCobranca {
+  evento_id: string;
+  nome: string;
+  matricula: string;
+  cargo: string | null;
+  requisito: string;
+  data_documento: string;
+}
+
+/** E-mail de cobrança com os dados da fila (sem CPF). `null` se a leitura do colaborador falhar. */
 async function emailDeCobranca(
   supabase: SupabaseServidor,
   colaboradorId: string,
-  eventoIds: string[]
+  linhas: PendenciaCobranca[]
 ): Promise<EmailPronto | null> {
   try {
-    const { data: linhas, error } = await supabase
-      .from("vw_pendencias_geset")
-      .select("evento_id, nome, matricula, cargo, requisito, data_documento")
-      .eq("colaborador_id", colaboradorId)
-      .in("evento_id", eventoIds);
-    if (error || !linhas || linhas.length === 0) return null;
-
     const { data: colaborador } = await supabase
       .from("colaboradores")
       .select("polo, local")
@@ -116,25 +117,39 @@ async function emailDeCobranca(
   }
 }
 
+/**
+ * "Cobrar QSMS": cobra TODOS os documentos do colaborador que faltam no GESET.
+ *
+ * O cliente manda só o colaborador. A lista de eventos vem da fila no servidor:
+ * um colaborador dividido entre duas páginas da lista (25 por página) não gera
+ * e-mail parcial, e o cliente não decide o que é cobrado.
+ */
 export async function cobrarQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
   await exigirOperador();
 
-  const analise = esquemaCobrar.safeParse({
-    colaborador_id: formData.get("colaborador_id"),
-    evento_ids: formData.getAll("evento_ids").map(String),
-  });
+  const analise = esquemaCobrar.safeParse({ colaborador_id: formData.get("colaborador_id") });
   if (!analise.success) {
     return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
   }
-  const { colaborador_id, evento_ids } = analise.data;
+  const { colaborador_id } = analise.data;
 
   const supabase = await criarClienteServidor();
-  const { error } = await supabase.rpc("fn_registrar_cobranca_geset", { p_evento_ids: evento_ids });
+  const { data, error: erroFila } = await supabase
+    .from("vw_pendencias_geset")
+    .select("evento_id, nome, matricula, cargo, requisito, data_documento")
+    .eq("colaborador_id", colaborador_id);
+  if (erroFila) return { ok: false, erro: "Não foi possível registrar agora. Tente de novo." };
+  const linhas = (data ?? []) as PendenciaCobranca[];
+  if (linhas.length === 0) return { ok: false, erro: "Nada para cobrar." };
+
+  const { error } = await supabase.rpc("fn_registrar_cobranca_geset", {
+    p_evento_ids: linhas.map((l) => l.evento_id),
+  });
   if (error) return { ok: false, erro: mensagemDeErro(error) };
 
   revalidatePath("/radar");
 
-  const email = await emailDeCobranca(supabase, colaborador_id, evento_ids);
+  const email = await emailDeCobranca(supabase, colaborador_id, linhas);
   return email
     ? { ok: true, mensagem: "Cobrança registrada. O e-mail está pronto para enviar.", email }
     : {

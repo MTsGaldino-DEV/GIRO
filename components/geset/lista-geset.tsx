@@ -6,7 +6,6 @@ import { useFormStatus } from "react-dom";
 import { criarClienteNavegador } from "@/lib/supabase/browser";
 import {
   POR_PAGINA_GESET,
-  agruparPorColaborador,
   buscarPendenciasGeset,
   filtrosGesetParaBusca,
   totalDePaginas,
@@ -154,13 +153,13 @@ export function ListaGeset({
 
   /**
    * "Cobrar QSMS": grava a data da cobrança e abre o e-mail com todos os
-   * documentos pendentes do colaborador. O e-mail fica no aviso da lista (a
+   * documentos pendentes do colaborador (o servidor busca todos, inclusive os
+   * de outras páginas da lista). O e-mail fica no aviso da lista (a
    * linha pode mudar quando a consulta refaz), com reabrir e copiar o texto.
    */
-  async function cobrar(colaboradorId: string, eventoIds: string[]) {
+  async function cobrar(colaboradorId: string) {
     const dados = new FormData();
     dados.set("colaborador_id", colaboradorId);
-    for (const id of eventoIds) dados.append("evento_ids", id);
 
     let resultado: Awaited<ReturnType<typeof cobrarQsms>>;
     try {
@@ -191,12 +190,6 @@ export function ListaGeset({
     );
     return () => clearTimeout(espera);
   }, [texto, filtros.busca]);
-
-  // A consulta vem agrupada por colaborador: "Cobrar QSMS" leva todos os
-  // documentos pendentes dele que estão na página.
-  const eventosDoColaborador = new Map(
-    agruparPorColaborador(pagina.linhas).map((g) => [g.colaborador_id, g.eventoIds])
-  );
 
   const paginaAtual = Math.max(1, Number(filtros.pagina) || 1);
   const ultimaPagina = totalDePaginas(pagina.total);
@@ -323,7 +316,7 @@ export function ListaGeset({
                     linha={linha}
                     fotoUrl={fotos[linha.foto_url ?? ""]}
                     aoMarcar={() => executar(linha.evento_id, linha.nome, true)}
-                    aoCobrar={() => cobrar(linha.colaborador_id, eventosDoColaborador.get(linha.colaborador_id) ?? [linha.evento_id])}
+                    aoCobrar={() => cobrar(linha.colaborador_id)}
                   />
                 ))}
               </tbody>

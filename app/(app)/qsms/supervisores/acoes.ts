@@ -57,18 +57,14 @@ export async function cadastrarSupervisor(
 // ---------------------------------------------------------------------------
 
 /**
- * Exclui um supervisor (só QSMS e admin).
+ * Exclui um supervisor (qualquer operador, como a política da tabela).
  *
  * A equipe dele volta para "Sem supervisor"; os apelidos da NEO e os registros de
  * e-mail enviados saem em cascata. Se houver login de supervisor ligado a ele, a
- * exclusão é recusada: o acesso sai primeiro em Gestão de usuários (o perfil de
- * supervisor exige vínculo).
+ * exclusão é recusada: o acesso sai primeiro em Gestão de usuários.
  */
 export async function excluirSupervisor(_anterior: Acao | null, formData: FormData): Promise<Acao> {
-  const perfil = await exigirOperador();
-  if (perfil.papel !== "qsms" && perfil.papel !== "admin") {
-    return { ok: false, erro: "Apenas QSMS ou administrador pode excluir supervisores." };
-  }
+  await exigirOperador();
 
   const analise = z.object({ id: z.string().uuid() }).safeParse({ id: formData.get("id") });
   if (!analise.success) return { ok: false, erro: "Dados inválidos." };

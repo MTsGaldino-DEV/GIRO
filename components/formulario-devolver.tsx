@@ -18,7 +18,7 @@ function Botao({ variante }: { variante: "primary" | "secondary" }) {
 /**
  * Saída para quando a data proposta não serve à clínica.
  *
- * Sem isso o item fica parado em "data proposta" queimando SLA do QSMS, que não
+ * Sem isso o item fica parado em "data proposta" queimando o SLA da espera pelo QSMS, que não
  * tem como resolver sozinho — e o supervisor nunca fica sabendo que precisa
  * propor outra data.
  *

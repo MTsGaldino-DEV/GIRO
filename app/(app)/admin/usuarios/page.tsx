@@ -13,7 +13,7 @@ import type { Perfil, Supervisor } from "@/lib/tipos";
 export const metadata: Metadata = { title: "Gestão de usuários" };
 export const dynamic = "force-dynamic";
 
-const PAPEL_ROTULO: Record<string, string> = { qsms: "QSMS", supervisor: "Supervisor", admin: "Admin" };
+const PAPEL_ROTULO: Record<string, string> = { qsms: "Operação", supervisor: "Operação", admin: "Admin" };
 
 export default async function PaginaUsuarios() {
   const eu = await exigirAdmin();

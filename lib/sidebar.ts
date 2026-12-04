@@ -34,3 +34,108 @@ export function descreverEmDia(resumo: ResumoEmDia): { rotulo: string; detalhe: 
     percentual: `${resumo.percentual}%`,
   };
 }
+
+/** Papéis do sistema (espelha `Perfil["papel"]`, sem depender dos tipos do app). */
+export type PapelMenu = "admin" | "qsms" | "supervisor";
+
+/** Nome do ícone de cada item; `components/sidebar.tsx` troca pelo componente. */
+export type NomeIconeMenu =
+  | "dashboard"
+  | "radar"
+  | "colaboradores"
+  | "base"
+  | "supervisores"
+  | "ausencias"
+  | "usuarios"
+  | "chave";
+
+export interface ItemMenu {
+  href: string;
+  rotulo: string;
+  icone: NomeIconeMenu;
+  /** Telas que não têm item próprio no menu e acendem este (ficha do item, perfil). */
+  filhas?: string[];
+}
+
+export type EntradaMenu =
+  | { tipo: "link"; item: ItemMenu }
+  | { tipo: "grupo"; id: string; rotulo: string; icone: NomeIconeMenu; itens: ItemMenu[] };
+
+export interface SecaoMenu {
+  id: string;
+  rotulo: string;
+  entradas: EntradaMenu[];
+}
+
+export const MENU_DASHBOARD: ItemMenu = { href: "/dashboard", rotulo: "Dashboard", icone: "dashboard" };
+export const MENU_RADAR: ItemMenu = {
+  href: "/radar",
+  rotulo: "Radar",
+  icone: "radar",
+  filhas: ["/qsms/item", "/supervisor/item"],
+};
+export const MENU_COLABORADORES: ItemMenu = {
+  href: "/colaboradores",
+  rotulo: "Colaboradores",
+  icone: "colaboradores",
+  filhas: ["/qsms/colaborador"],
+};
+export const MENU_SUPERVISORES: ItemMenu = { href: "/qsms/supervisores", rotulo: "Supervisores", icone: "supervisores" };
+export const MENU_AUSENCIAS: ItemMenu = { href: "/qsms/ausencias", rotulo: "Ausências", icone: "ausencias" };
+export const MENU_USUARIOS: ItemMenu = { href: "/admin/usuarios", rotulo: "Gestão de usuários", icone: "usuarios" };
+export const MENU_CONFERENCIA_ASO: ItemMenu = {
+  href: "/qsms/conferencia-aso",
+  rotulo: "Conferência de ASO",
+  icone: "base",
+};
+export const MENU_TRATAMENTO: ItemMenu = { href: "/admin/tratamento", rotulo: "Tratamento", icone: "chave" };
+export const MENU_CONFIGURACOES: ItemMenu = { href: "/admin/configuracoes", rotulo: "Configurações", icone: "chave" };
+
+/**
+ * Menu por papel (spec de 04/12, seção 5). Todo operador (supervisor, QSMS ou
+ * admin) tem Operação e Gestão (Conferência de ASO e Cadastros); só o admin
+ * ganha Administração (Usuários, Tratamento e Configurações).
+ */
+export function secoesDoPapel(papel: PapelMenu): SecaoMenu[] {
+  const operacao: SecaoMenu = {
+    id: "operacao",
+    rotulo: "Operação",
+    entradas: [
+      { tipo: "link", item: MENU_DASHBOARD },
+      { tipo: "link", item: MENU_RADAR },
+      { tipo: "link", item: MENU_COLABORADORES },
+    ],
+  };
+
+  const gestao: SecaoMenu = {
+    id: "gestao",
+    rotulo: "Gestão",
+    entradas: [
+      { tipo: "link", item: MENU_CONFERENCIA_ASO },
+      {
+        tipo: "grupo",
+        id: "cadastros",
+        rotulo: "Cadastros",
+        icone: "base",
+        itens: [MENU_SUPERVISORES, MENU_AUSENCIAS],
+      },
+    ],
+  };
+
+  if (papel === "admin") {
+    gestao.entradas.push({
+      tipo: "grupo",
+      id: "administracao",
+      rotulo: "Administração",
+      icone: "usuarios",
+      itens: [MENU_USUARIOS, MENU_TRATAMENTO, MENU_CONFIGURACOES],
+    });
+  }
+
+  return [operacao, gestao];
+}
+
+/** Rótulo do papel no cartão do pé: o admin é "Administrador"; os demais são "Operação". */
+export function rotuloDoPapel(papel: PapelMenu): string {
+  return papel === "admin" ? "Administrador" : "Operação";
+}

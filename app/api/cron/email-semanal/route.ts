@@ -16,9 +16,24 @@ export const maxDuration = 60;
  * recebe nada — e-mail que chega toda semana sem conteúdo vira e-mail que
  * ninguém abre, inclusive na semana em que importa.
  */
+/** Chave de desligamento do envio semanal; é função (não constante) para o restante do código seguir verificado pelo TypeScript. */
+function cronDesativado(): boolean {
+  return true;
+}
+
 async function executar(request: NextRequest) {
   if (!cronAutorizado(request)) {
     return NextResponse.json({ erro: "não autorizado" }, { status: 401 });
+  }
+
+  // Desligado: no fluxo de acompanhamento o QSMS não opera no sistema e o
+  // supervisor acompanha pela tela. O restante do código fica para uma
+  // eventual reativação.
+  if (cronDesativado()) {
+    return NextResponse.json({
+      desativado: true,
+      motivo: "Fluxo de acompanhamento sem QSMS (spec 2026-12-02 §11).",
+    });
   }
 
   const chaveResend = process.env.RESEND_API_KEY;
@@ -122,7 +137,7 @@ async function executar(request: NextRequest) {
       if (item.etapa === "agendado") agendados.push(item);
       else if (item.status === "vencido" || item.status === "sem_registro") {
         naoPodemTrabalhar.push(item);
-      } else if (item.dono === "supervisor") precisamDeData.push(item);
+      } else if (item.dono === "operador") precisamDeData.push(item);
       // As etapas que estão com o QSMS não entram no e-mail do supervisor: não
       // há nada que ele possa fazer com elas.
     }

@@ -55,7 +55,7 @@ export async function informarDataLiberacao(
   if (error) return { ok: false, erro: error.message };
 
   revalidar(analise.data.item_id);
-  return { ok: true, mensagem: "Data enviada. O QSMS vai agendar com a clínica." };
+  return { ok: true, mensagem: "Data enviada." };
 }
 
 // ---------------------------------------------------------------------------

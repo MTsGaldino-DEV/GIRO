@@ -53,7 +53,7 @@ export async function entrar(_anterior: Acao | null, formData: FormData): Promis
     // Autenticou no Supabase mas não tem perfil ativo: encerrar a sessão em
     // vez de deixar um usuário logado que não enxerga nada.
     await supabase.auth.signOut();
-    return { ok: false, erro: "Este e-mail não tem acesso liberado. Fale com o QSMS." };
+    return { ok: false, erro: "Este e-mail não tem acesso liberado. Fale com o administrador." };
   }
 
   // `proximo` vem do link do e-mail semanal, portanto do usuário. Aceitar só

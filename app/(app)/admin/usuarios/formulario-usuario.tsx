@@ -17,7 +17,7 @@ function Botao() {
 
 export function FormularioUsuario({ supervisores }: { supervisores: Supervisor[] }) {
   const [estado, acao] = useActionState<Acao | null, FormData>(criarUsuario, null);
-  const [papel, setPapel] = useState<"qsms" | "supervisor" | "admin">("supervisor");
+  const [papel, setPapel] = useState<"supervisor" | "admin">("supervisor");
 
   return (
     // Tablet: duas colunas (o cartão ocupa a largura toda). Desktop largo: uma, ao lado da lista.
@@ -62,24 +62,23 @@ export function FormularioUsuario({ supervisores }: { supervisores: Supervisor[]
           value={papel}
           onChange={(e) => setPapel(e.target.value as typeof papel)}
         >
-          <option value="supervisor">Supervisor</option>
-          <option value="qsms">QSMS</option>
+          <option value="supervisor">Operação</option>
           <option value="admin">Admin</option>
         </select>
       </div>
 
       {papel === "supervisor" && (
         <div>
-          <label className="label" htmlFor="supervisor-usuario">Supervisor vinculado</label>
-          <select id="supervisor-usuario" name="supervisor_id" className="field" required>
-            <option value="">Selecione…</option>
+          <label className="label" htmlFor="supervisor-usuario">Supervisor vinculado (opcional)</label>
+          <select id="supervisor-usuario" name="supervisor_id" className="field">
+            <option value="">Todas as equipes</option>
             {supervisores.map((s) => (
               <option key={s.id} value={s.id}>{s.nome}</option>
             ))}
           </select>
           <p className="text-caption text-ink-faint mt-1">
-            Sem registro em Supervisores ainda? Cadastre em{" "}
-            <a href="/qsms/supervisores">Supervisores</a> primeiro.
+            Deixe em branco para quem acompanha todas as equipes. Sem registro em Supervisores ainda?
+            Cadastre em <a href="/qsms/supervisores">Supervisores</a> primeiro.
           </p>
         </div>
       )}

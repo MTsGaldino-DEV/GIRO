@@ -149,7 +149,7 @@ export interface LinhaHistorico {
   etapa_de: Etapa | null;
   etapa_para: Etapa;
   autor: string | null;
-  /** Supervisor por quem o QSMS falou. Na Fase 1 o supervisor não tem login. */
+  /** Supervisor em nome de quem o operador agiu (supervisor sem login no GIRO). */
   em_nome_de: string | null;
   observacao: string | null;
   criado_em: string;

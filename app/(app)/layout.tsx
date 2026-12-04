@@ -55,7 +55,7 @@ export default async function LayoutApp({ children }: { children: React.ReactNod
   const [armazenamento, pendenciasTratamento, pendenciasConferenciaAso, emDia] = await Promise.all([
     cookies(),
     perfil.papel === "admin" ? contarTratamento() : undefined,
-    perfil.papel === "supervisor" ? undefined : contarConferenciaAso(),
+    contarConferenciaAso(),
     resumirEmDia(perfil),
   ]);
   const recolhida = estaRecolhida(armazenamento.get(COOKIE_SIDEBAR)?.value);

@@ -66,8 +66,8 @@ const esquemaVinculoNome = z.object({
 });
 
 /**
- * Liga um nome de supervisor escrito na NEO a um supervisor do GIRO (só QSMS e
- * admin) e já sincroniza, para a equipe aparecer na hora. O vínculo vale também
+ * Liga um nome de supervisor escrito na NEO a um supervisor do GIRO (qualquer
+ * operador, como no banco) e já sincroniza, para a equipe aparecer na hora. O vínculo vale também
  * para as próximas sincronizações.
  */
 export async function vincularNomeSupervisor(
@@ -75,9 +75,6 @@ export async function vincularNomeSupervisor(
   supervisorId: string
 ): Promise<ResultadoNeo> {
   const perfil = await exigirOperador();
-  if (perfil.papel !== "qsms" && perfil.papel !== "admin") {
-    return { ok: false, erro: "Apenas QSMS ou administrador pode vincular nomes de supervisor." };
-  }
 
   const analise = esquemaVinculoNome.safeParse({ texto: textoNeo, supervisorId });
   if (!analise.success) {

@@ -50,7 +50,7 @@ export interface EscopoRadar {
   equipePadrao: Equipe;
   /** `supervisor_id` do perfil logado; null = sem equipe vinculada. */
   supervisorId: string | null;
-  /** Falso para QSMS/admin sem vínculo: a opção "Minha equipe" nem aparece. */
+  /** Falso para quem não tem vínculo com um supervisor: a opção "Minha equipe" nem aparece. */
   podeEscolherMinha: boolean;
 }
 
@@ -416,7 +416,7 @@ function janelaDePaginas(atual: number, ultima: number): number[] {
  * Uma linha da lista.
  *
  * Voltou a ser tabela em 04/11/2026, a pedido de Matheus: a grade de cartões
- * (03/11) mostrava seis pessoas por tela, e o trabalho do QSMS é varrer a fila.
+ * (03/11) mostrava seis pessoas por tela, e o trabalho da operação é varrer a fila.
  * Dos cartões ficaram o que funcionou — foto, nome que abre o perfil, aviso de
  * janela útil e o menu "⋮". A coluna Requisito é nova: a fila agora mistura
  * ASO e AVP, e o mesmo nome pode aparecer duas vezes.

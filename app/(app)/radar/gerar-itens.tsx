@@ -16,7 +16,7 @@ function Botao() {
 /**
  * Ação em massa do plano, seção 8: cria as pendências dos vencimentos dos
  * próximos 90 dias. O mesmo que o cron diário faz — aqui é o botão para quando
- * o QSMS não quer esperar até amanhã.
+ * a operação não quer esperar até amanhã.
  */
 export function BotaoGerarItens() {
   const [estado, acao] = useActionState<ResultadoGeracao | null, FormData>(gerarItens, null);

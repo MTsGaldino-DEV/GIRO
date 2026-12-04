@@ -1826,8 +1826,6 @@ select.field:disabled { opacity: 0.55; cursor: not-allowed; }
 .tabela--lista tbody tr.linha--amanha td:first-child,
 .tabela--lista tbody tr.linha--amanha:hover td:first-child { box-shadow: inset 4px 0 0 #C62828; }
 
-.etiqueta--minha { background: var(--color-brand); color: #fff; font-weight: 500; }
-
 .paginacao-lista {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -1930,23 +1928,6 @@ button.filtro-suspenso[aria-pressed="true"] { border-color: var(--color-brand); 
 .barra-etapa__trilho { height: 0.75rem; border-radius: 4px; background: var(--color-line); overflow: hidden; }
 .barra-etapa__valor { display: block; height: 100%; border-radius: 4px; background: var(--color-brand); }
 .barra-etapa__media { color: var(--color-ink-faint); font-size: var(--text-caption); text-align: right; }
-
-/* Supervisão × QSMS: petróleo e grafite, os dois tons de navegação. */
-.divisao-dono { display: flex; min-height: 42px; border-radius: var(--radius-sm); overflow: hidden; margin-bottom: 0.75rem; }
-.divisao-dono__lado {
-  display: flex;
-  align-items: center;
-  min-width: max-content;
-  padding: 0 0.75rem;
-  color: #FFFFFF;
-  font-size: var(--text-label);
-  text-decoration: none;
-  white-space: nowrap;
-}
-.divisao-dono__lado:hover { color: #FFFFFF; filter: brightness(1.12); }
-.divisao-dono__lado--supervisor { background: var(--color-brand); }
-.divisao-dono__lado--qsms { background: var(--color-ink); }
-.divisao-dono__lado[aria-current="true"] { text-decoration: underline; text-underline-offset: 3px; }
 
 /* Tabela enxuta do Dashboard (a `.tabela` do Radar pede 1000px). */
 .tabela-dash { width: 100%; border-collapse: collapse; font-size: var(--text-label); }

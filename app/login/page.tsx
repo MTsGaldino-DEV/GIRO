@@ -23,8 +23,8 @@ export default async function PaginaLogin({
       <div className="flex items-center gap-2 mb-6">
         <h1 className="text-[1.75rem]">Entrar</h1>
         <Info lado="cima">
-          O acesso é liberado pelo QSMS. Se você ainda não tem senha, confirme
-          com a equipe de QSMS se o seu e-mail está cadastrado.
+          O acesso é liberado pelo administrador. Se você ainda não tem senha, peça
+          ao administrador para conferir se o seu e-mail está cadastrado.
         </Info>
       </div>
 
