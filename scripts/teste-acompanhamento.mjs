@@ -910,6 +910,11 @@ async function main() {
       confere(x.etapa === "agendado" && x.evento_id === null,
         "conferência de ASO antigo não conclui: o item segue na etapa em que estava", JSON.stringify(x));
       confere(ev.n === 1, "conferência de ASO antigo não conclui: o evento é gravado como hoje", `n = ${ev.n}`);
+      const { rows: [venc] } = await client.query(
+        `select (data_vencimento = public.hoje() + 30) as intacto from itens_pendencia where id = $1`, [asoI]
+      );
+      confere(venc.intacto === true,
+        "conferência de ASO antigo não conclui: o vencimento do item aberto não é reposicionado", JSON.stringify(venc));
     });
 
     // colaborador sem item aberto
@@ -951,6 +956,77 @@ async function main() {
       await conferir(outra, ontemG, "inapto");
       confere((await estado(asoK)).etapa === "tratativa_com_qsms",
         "conferência inapto: item que já está na tratativa não muda");
+    });
+
+    // ASO já registrado pela tela: o mesmo arquivo chegando pela conferência não
+    // conclui de novo o item do próximo ciclo
+    const cM = await colab(999518);
+    const asoM = await item(cM, aso, "enviado_clinica");
+    await client.query(`update itens_pendencia set data_agendada = public.hoje() - 5 where id = $1`, [asoM]);
+    const arqM = await arquivo(cM, "hash-acomp-m");
+    await sessao(uidSup, async () => {
+      const { rows: [dd] } = await client.query(`select (public.hoje() - 2)::text as d`);
+      const { rows: [reg] } = await client.query(
+        `select public.fn_registrar_resultado($1, 'fez_apto', $2::date, null, 'apto', null, 'acomp/aso-m.pdf') as ev`,
+        [asoM, dd.d]
+      );
+      // a data de realização veio de data_agendada (hoje - 5), anterior ao documento (hoje - 2)
+      const { rows: [evt] } = await client.query(
+        `select data_realizado::text as r, data_documento::text as d from eventos_requisito where id = $1`, [reg.ev]
+      );
+      const antes = await itensDe(cM, aso);
+      const { rows: [conf] } = await conferir(arqM, dd.d);
+      const depois = await itensDe(cM, aso);
+      const abertos = depois.filter((i) => !["concluido", "cancelado"].includes(i.etapa));
+      const concluidos = depois.filter((i) => i.etapa === "concluido");
+      const proximo = depois.find((i) => i.id !== asoM);
+      confere(evt.r !== evt.d && conf.evento === reg.ev,
+        "conferência de ASO já registrado não conclui de novo: o evento é reaproveitado (realização anterior ao documento)",
+        JSON.stringify({ evt, conf: conf.evento, reg: reg.ev }));
+      confere(antes.length === 2 && depois.length === 2 && concluidos.length === 1 && concluidos[0].id === asoM
+        && proximo.etapa === "previsto" && proximo.evento_id === null && abertos.length === 1,
+        "conferência de ASO já registrado não conclui de novo: o próximo ciclo segue em previsto, sem evento, e só há um item aberto",
+        JSON.stringify(depois));
+    });
+
+    // evento reaproveitado com resultado diferente do conferido
+    const cN = await colab(999519);
+    const asoN = await item(cN, aso, "agendado");
+    await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url)
+       values ($1, $2, public.hoje() - 3, 'inapto', 'acomp/inapto-previo.pdf')`, [cN, aso.id]
+    );
+    const arqN = await arquivo(cN, "hash-acomp-n");
+    await sessao(uidSup, async () => {
+      const { rows: [dd] } = await client.query(`select (public.hoje() - 3)::text as d`);
+      await conferir(arqN, dd.d, "apto");
+      const x = (await itensDe(cN, aso)).find((i) => i.id === asoN);
+      confere(x.etapa === "agendado" && x.evento_id === null,
+        "evento reutilizado inapto não conclui: apto conferido sobre evento inapto deixa o item como está", JSON.stringify(x));
+    });
+
+    // inapto antigo, e inapto sobre evento apto reaproveitado, não mexem no item
+    const cO = await colab(999520);
+    const asoO = await item(cO, aso, "agendado");
+    await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado, documento_url)
+       values ($1, $2, public.hoje() - 10, 'apto', 'acomp/apto-previo.pdf')`, [cO, aso.id]
+    );
+    const arqO1 = await arquivo(cO, "hash-acomp-o1");
+    const arqO2 = await arquivo(cO, "hash-acomp-o2");
+    await sessao(uidSup, async () => {
+      const { rows: [dd] } = await client.query(`select (public.hoje() - 30)::text as d`);
+      await conferir(arqO1, dd.d, "inapto");
+      const x = (await itensDe(cO, aso)).find((i) => i.id === asoO);
+      confere(x.etapa === "agendado",
+        "conferência inapto antiga não mexe no item: inapto mais velho que o último apto", JSON.stringify(x));
+    });
+    await sessao(uidSup, async () => {
+      const { rows: [dd] } = await client.query(`select (public.hoje() - 10)::text as d`);
+      await conferir(arqO2, dd.d, "inapto");
+      const x = (await itensDe(cO, aso)).find((i) => i.id === asoO);
+      confere(x.etapa === "agendado",
+        "conferência inapto antiga não mexe no item: inapto sobre evento apto reaproveitado", JSON.stringify(x));
     });
 
     // permissão

@@ -1058,16 +1058,23 @@ grant execute on function public.fn_registrar_desfecho(uuid, text, text) to auth
 -- 3.1 fn_confirmar_aso_conferencia — cópia da 0027. A assinatura não muda.
 --
 -- Muda o que acontece com o item aberto de ASO Periódico do colaborador:
---   - Resultado apto (ou apto com restrição) com data mais nova que o último ASO
---     apto do colaborador: o item vai para `concluido`, com o evento criado, e o
---     próximo ciclo abre em `previsto`. O ASO apto anexado (regra da 0021) está
---     garantido porque o evento sempre sai desta função com o arquivo da
---     conferência como documento; a conclusão ainda confere isso.
---   - Data igual ou mais antiga que a do último apto, ou colaborador sem item
---     aberto: nada é concluído e o evento é gravado como antes. O vencimento do
---     item aberto só é reposicionado quando não houve conclusão.
+--   - Resultado apto (ou apto com restrição): o item vai para `concluido`, com o
+--     evento, e o próximo ciclo abre em `previsto`, SE valerem as quatro
+--     condições: (a) há item aberto; (b) p_data_documento é mais nova que o
+--     último ASO apto do colaborador, medido por max(greatest(data_realizado,
+--     data_documento)) ANTES de inserir o evento (a data de realização costuma
+--     ser anterior à do documento: comparar só com data_documento deixaria o ASO
+--     já registrado concluir de novo o item do próximo ciclo); (c) o evento
+--     final, novo ou reaproveitado, é apto ou apto com restrição; (d) esse evento
+--     ainda não está ligado a nenhum item (itens_pendencia.evento_id). O ASO apto
+--     anexado (regra da 0021) está garantido porque o evento sai desta função
+--     com o arquivo da conferência como documento; a conclusão ainda confere isso.
+--   - Fora disso nada é concluído e o evento é gravado como antes. O vencimento do
+--     item aberto só é reposicionado quando p_data_documento é mais nova que o
+--     último apto e não houve conclusão.
 --   - Resultado inapto com o item em previsto, data_proposta,
---     confirmando_supervisor ou agendado: o item vai para inapto_em_tratativa.
+--     confirmando_supervisor ou agendado: o item vai para inapto_em_tratativa,
+--     SE p_data_documento é mais nova que o último apto e o evento final é inapto.
 --
 -- Só o item do requisito conferido muda: o irmão (AVP) não é tocado.
 -- -----------------------------------------------------------------------------
@@ -1091,6 +1098,9 @@ declare
   v_doc_atual     text;
   v_doc_final     text;
   v_ultimo_apto   date;
+  v_mais_nova     boolean;
+  v_res_evento    text;
+  v_evento_usado  boolean;
   v_gravou        boolean := false;
   v_concluiu      boolean := false;
 begin
@@ -1127,8 +1137,9 @@ begin
   end if;
 
   -- 0028: a data do último ASO apto, ANTES de o evento novo existir. É contra ela
-  -- que se decide se a conferência conclui o item.
-  select max(coalesce(e.data_realizado, e.data_documento)) into v_ultimo_apto
+  -- que se decide se a conferência conclui o item. greatest ignora nulos: vale a
+  -- mais recente entre a realização e o documento.
+  select max(greatest(e.data_realizado, e.data_documento)) into v_ultimo_apto
     from public.eventos_requisito e
    where e.colaborador_id = v_arq.colaborador_id
      and e.tipo_requisito_id = v_tipo_id
@@ -1159,7 +1170,13 @@ begin
     v_gravou := true;
   end if;
 
-  select documento_url into v_doc_final from public.eventos_requisito where id = v_evento_id;
+  select documento_url, resultado into v_doc_final, v_res_evento
+    from public.eventos_requisito where id = v_evento_id;
+
+  v_mais_nova := v_ultimo_apto is null or p_data_documento > v_ultimo_apto;
+  -- Evento reaproveitado que já fechou um item (ex.: o resultado foi registrado
+  -- na tela e o mesmo arquivo chegou depois pela conferência).
+  v_evento_usado := exists (select 1 from public.itens_pendencia where evento_id = v_evento_id);
 
   -- 0028: o item aberto do requisito (no máximo um: uq_item_aberto), travado
   -- antes de decidir.
@@ -1172,10 +1189,13 @@ begin
   v_tem_item := found;
 
   if p_resultado in ('apto', 'apto_com_restricao') then
-    -- Concluir exige o ASO apto anexado ao evento (0021) e data mais nova que a do
-    -- último apto. `fn_transicao_valida` aceita ->concluido de toda etapa aberta.
+    -- Concluir exige o ASO apto anexado ao evento (0021), data mais nova que a do
+    -- último apto, evento apto e ainda livre. `fn_transicao_valida` aceita
+    -- ->concluido de toda etapa aberta.
     if v_tem_item
-       and (v_ultimo_apto is null or p_data_documento > v_ultimo_apto)
+       and v_mais_nova
+       and v_res_evento in ('apto', 'apto_com_restricao')
+       and not v_evento_usado
        and nullif(btrim(v_doc_final), '') is not null then
 
       perform set_config('giro.observacao', 'Concluído pela conferência de ASO.', true);
@@ -1196,8 +1216,9 @@ begin
     end if;
 
     -- Sem conclusão, só reposiciona o vencimento do item aberto, como
-    -- fn_registrar_aso_retroativo. Exame inapto não renova nada.
-    if not v_concluiu then
+    -- fn_registrar_aso_retroativo, e só quando o ASO é mais novo que o último
+    -- apto. Exame inapto não renova nada.
+    if not v_concluiu and v_mais_nova then
       update public.itens_pendencia
          set data_vencimento = (p_data_documento + (v_periodicidade || ' months')::interval)::date
        where colaborador_id = v_arq.colaborador_id
@@ -1206,6 +1227,8 @@ begin
     end if;
 
   elsif v_tem_item
+        and v_mais_nova
+        and v_res_evento = 'inapto'
         and v_item.etapa in ('previsto', 'data_proposta', 'confirmando_supervisor', 'agendado') then
     perform set_config('giro.observacao', 'ASO inapto confirmado na conferência.', true);
 
