@@ -110,13 +110,14 @@ function codificar(texto: string): string {
 /**
  * Link `mailto:` com destinatário, cópia, assunto e corpo. Sem destinatário
  * configurado o link abre a mensagem em branco no campo "Para" (`mailto:?subject=`).
- * O endereço vai sem codificar (o @ fica como está); ele já foi validado ao salvar.
+ * O endereço é codificado (um "?" ou "&" não quebra a URL); só o @ volta ao natural.
  */
 export function montarMailto(destino: Destino, m: Mensagem): string {
   const params: string[] = [];
   if (destino.copia) params.push(`cc=${encodeURIComponent(destino.copia)}`);
   params.push(`subject=${codificar(m.assunto)}`, `body=${codificar(m.corpo)}`);
-  return `mailto:${destino.para ?? ""}?${params.join("&")}`;
+  const para = destino.para ? encodeURIComponent(destino.para).replace(/%40/g, "@") : "";
+  return `mailto:${para}?${params.join("&")}`;
 }
 
 /** Reserva para quando o `mailto:` não abre: destinatário, assunto e corpo em linhas separadas. */

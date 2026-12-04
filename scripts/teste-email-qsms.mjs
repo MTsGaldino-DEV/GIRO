@@ -92,6 +92,18 @@ caso("mailto codifica", () => {
   assert.ok(!href.includes(" "), "sem espaços crus");
 });
 
+caso("endereço e nome com caracteres especiais não quebram a URL", () => {
+  const c = { ...ANA, nome: "Ana+Lúcia & Cia" };
+  const m = emailDataQsms(c, ["AVP"], "2026-12-10");
+  const href = montarMailto({ para: "a&b?c@exemplo.invalido", copia: null }, m);
+  assert.ok(href.startsWith("mailto:a%26b%3Fc@exemplo.invalido?subject="), href);
+  assert.equal(href.split("?").length, 2, "só um ? na URL");
+  const params = new URLSearchParams(href.slice(href.indexOf("?") + 1));
+  assert.equal(params.get("subject"), m.assunto);
+  assert.equal(params.get("body"), m.corpo.replace(/\n/g, "\r\n"));
+  assert.ok(href.includes("Ana%2BL%C3%BAcia%20%26%20Cia"), href);
+});
+
 caso("sem destinatário", () => {
   const m = emailDataQsms(ANA, ["AVP"], "2026-12-10");
   assert.ok(montarMailto(SEM_DESTINO, m).startsWith("mailto:?subject="));

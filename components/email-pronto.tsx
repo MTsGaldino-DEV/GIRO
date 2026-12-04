@@ -34,9 +34,19 @@ export function EmailPronto({ email }: { email: EmailProntoDados }) {
           Copiar texto
         </button>
         <span role="status" className="text-caption text-ink-muted">
-          {copiado ? "Texto copiado." : falhouCopia ? "Não foi possível copiar; selecione o texto manualmente." : ""}
+          {copiado ? "Texto copiado." : falhouCopia ? "Não foi possível copiar. Selecione o texto abaixo e copie com Ctrl+C." : ""}
         </span>
       </div>
+      {falhouCopia && (
+        <textarea
+          readOnly
+          className="field font-mono text-caption"
+          rows={10}
+          value={email.texto}
+          aria-label="Texto do e-mail"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
     </div>
   );
 }
