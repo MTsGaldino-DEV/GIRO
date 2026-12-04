@@ -259,6 +259,9 @@ async function main() {
     );
     confere(zero[0].t.getTime() === new Date("2026-12-04T10:00:00-03:00").getTime() && zero[0].n === null,
       "dias úteis: zero dias devolve o próprio início e início nulo devolve nulo");
+    const neg = await tentar(`select public.fn_somar_dias_uteis(now(), -1)`);
+    confere(neg && neg.codigo === "22023", "dias úteis: p_dias negativo levanta exceção",
+      neg ? `${neg.codigo} ${neg.mensagem}` : "passou");
 
     // ---- SLA e dono --------------------------------------------------------
     console.log("\nSLA e dono");
@@ -329,7 +332,8 @@ async function main() {
       );
       confere(up.rowCount === 0, "configurações: supervisor não altera (RLS)", `rowCount = ${up.rowCount}`);
       const ins = await tentar(`insert into configuracoes (chave, valor) values ('outra', 'x')`);
-      confere(ins !== null, "configurações: supervisor não insere", "passou");
+      confere(ins && ins.codigo === "42501", "configurações: supervisor não insere (RLS)",
+        ins ? `${ins.codigo} ${ins.mensagem}` : "passou");
       const del = await tentar(`delete from configuracoes`);
       confere(del && del.codigo === "42501", "configurações: supervisor não apaga (sem delete)",
         del ? `${del.codigo} ${del.mensagem}` : "passou");
@@ -359,7 +363,360 @@ async function main() {
     confere(!grants[0].anon_le && !grants[0].anon_escreve && !grants[0].auth_apaga,
       "configurações: anon sem acesso e authenticated sem delete", JSON.stringify(grants[0]));
 
-    // ---- Tarefa 2 e Tarefa 3 acrescentam casos aqui ------------------------
+    // ---- RPCs do fluxo novo (Tarefa 2) --------------------------------------
+    // Sempre como supervisor sem vínculo (a Adriana). Cada `sessao` é desfeita
+    // ao fim, então os mesmos itens servem para vários casos.
+    console.log("\nRPCs do fluxo novo");
+    const cC = await colab(999503);
+    const asoC = await item(cC, aso, "previsto");
+    const avpC = await item(cC, avp, "previsto");
+    const cD = await colab(999504);
+    const avpD = await item(cD, avp, "previsto");
+    const cE = await colab(999505);
+    const asoE = await item(cE, aso, "inapto_em_tratativa");
+    const cF = await colab(999506);
+    const asoF = await item(cF, aso, "enviado_clinica");
+    const cH = await colab(999507);
+    const asoH = await item(cH, aso, "data_proposta");
+    // etapa_desde e sla_vence_em recuados: now() é fixo na transação, então só
+    // assim dá para provar que uma anotação não os recalcula.
+    await client.query(
+      `update itens_pendencia set etapa_desde = now() - interval '2 days',
+              sla_vence_em = now() + interval '1 day' where id = $1`, [asoH]
+    );
+
+    const { rows: [dt] } = await client.query(
+      `select (public.hoje() + 5)::text as d5, (public.hoje() + 9)::text as d9,
+              (public.hoje() - 1)::text as ontem,
+              to_char(public.hoje() + 5, 'DD/MM/YYYY') as d5br,
+              to_char(public.hoje() + 9, 'DD/MM/YYYY') as d9br`
+    );
+    const enviar = (itens, data = dt.d5, obs = null) =>
+      client.query(`select public.fn_enviar_data_qsms($1::uuid[], $2::date, $3)`, [itens, data, obs]);
+    const responder = (itens, resposta, sugerida = null, hora = null, clinicaId = null, clinica = null) =>
+      client.query(
+        `select public.fn_registrar_resposta_qsms($1::uuid[], $2, $3::date, $4::time, $5::uuid, $6)`,
+        [itens, resposta, sugerida, hora, clinicaId, clinica]
+      );
+    const estado = async (id) => (await client.query(
+      `select etapa, data_liberacao_proposta::text as liberacao, data_agendada::text as agendada,
+              data_sugerida_qsms::text as sugerida, hora_agendada::text as hora, clinica,
+              etapa_desde, sla_vence_em
+         from itens_pendencia where id = $1`, [id]
+    )).rows[0];
+    const historico = async (id) => (await client.query(
+      `select etapa_de, etapa_para, observacao, autor from historico_item where item_id = $1`, [id]
+    )).rows;
+
+    await sessao(uidSup, async () => {
+      // 1. enviar data: previsto -> data_proposta
+      await enviar([asoC], dt.d5, "Combinado com o supervisor.");
+      const e = await estado(asoC);
+      confere(e.etapa === "data_proposta" && e.liberacao === dt.d5,
+        "enviar data: previsto → data_proposta com data_liberacao_proposta gravada", JSON.stringify(e));
+      const h = (await historico(asoC)).find((x) => x.etapa_de === "previsto" && x.etapa_para === "data_proposta");
+      confere(h && h.observacao.includes("enviada ao QSMS") && h.observacao.includes(dt.d5br)
+        && h.observacao.includes("Combinado com o supervisor.") && h.autor === uidSup,
+        "enviar data: histórico traz a data, \"enviada ao QSMS\", a observação e o autor", JSON.stringify(h));
+      const { rows: [sla] } = await client.query(
+        `select sla_vence_em = public.fn_somar_dias_uteis(now(), 3) as igual
+           from itens_pendencia where id = $1`, [asoC]
+      );
+      confere(sla.igual === true, "enviar data: SLA de 3 dias úteis a partir de agora");
+
+      // 2. QSMS aceitou -> agendado com a data enviada (hora e clínica opcionais)
+      await responder([asoC], "aceitou", null, "09:30", null, "Clínica Teste");
+      const a = await estado(asoC);
+      confere(a.etapa === "agendado" && a.agendada === dt.d5 && a.hora === "09:30:00" && a.clinica === "Clínica Teste",
+        "QSMS aceitou → agendado com data_agendada igual à data enviada", JSON.stringify(a));
+    });
+
+    await sessao(uidSup, async () => {
+      await enviar([asoC], dt.d5);
+      const semOpcionais = await tentar(
+        `select public.fn_registrar_resposta_qsms($1::uuid[], 'aceitou')`, [[asoC]]
+      );
+      confere(!semOpcionais, "QSMS aceitou: hora e clínica são opcionais", semOpcionais?.mensagem);
+      const a = await estado(asoC);
+      confere(a.etapa === "agendado" && a.agendada === dt.d5 && a.clinica === null,
+        "QSMS aceitou sem hora nem clínica → agendado", JSON.stringify(a));
+    });
+
+    await sessao(uidSup, async () => {
+      // 3. QSMS sugeriu -> confirmando_supervisor; supervisor aceitou -> agendado
+      await enviar([asoC], dt.d5);
+      await responder([asoC], "sugeriu", dt.d9);
+      const s = await estado(asoC);
+      confere(s.etapa === "confirmando_supervisor" && s.sugerida === dt.d9 && s.liberacao === dt.d5,
+        "QSMS sugeriu → confirmando_supervisor com data_sugerida_qsms", JSON.stringify(s));
+      const hs = (await historico(asoC)).find((x) => x.etapa_para === "confirmando_supervisor");
+      confere(hs && hs.observacao.includes("QSMS sugeriu") && hs.observacao.includes(dt.d9br),
+        "QSMS sugeriu: histórico traz \"QSMS sugeriu\" e a data", JSON.stringify(hs));
+      const { rows: [sla] } = await client.query(
+        `select sla_vence_em = public.fn_somar_dias_uteis(now(), 3) as igual
+           from itens_pendencia where id = $1`, [asoC]
+      );
+      confere(sla.igual === true, "confirmando_supervisor: SLA de 3 dias úteis");
+
+      await client.query(`select public.fn_supervisor_aceitou($1::uuid[], 'Supervisor topou.')`, [[asoC]]);
+      const a = await estado(asoC);
+      confere(a.etapa === "agendado" && a.agendada === dt.d9,
+        "supervisor aceitou → agendado com a data sugerida pelo QSMS", JSON.stringify(a));
+    });
+
+    await sessao(uidSup, async () => {
+      // 4. supervisor recusou: nova data ao QSMS a partir de confirmando_supervisor
+      await enviar([asoC], dt.d5);
+      await responder([asoC], "sugeriu", dt.d9);
+      await enviar([asoC], dt.d9);
+      const r = await estado(asoC);
+      confere(r.etapa === "data_proposta" && r.liberacao === dt.d9 && r.sugerida === null,
+        "supervisor recusou: confirmando_supervisor → data_proposta com a data nova e sem sugestão",
+        JSON.stringify(r));
+    });
+
+    await sessao(uidSup, async () => {
+      // 5. QSMS sem data -> previsto
+      await enviar([asoC], dt.d5);
+      await responder([asoC], "sem_data");
+      const r = await estado(asoC);
+      confere(r.etapa === "previsto" && r.liberacao === null,
+        "QSMS sem data → previsto (data enviada limpa)", JSON.stringify(r));
+    });
+
+    await sessao(uidSup, async () => {
+      // 6. ASO e AVP juntos
+      await enviar([asoC, avpC], dt.d5);
+      const [a, v] = [await estado(asoC), await estado(avpC)];
+      confere(a.etapa === "data_proposta" && v.etapa === "data_proposta"
+        && a.liberacao === dt.d5 && v.liberacao === dt.d5,
+        "ASO e AVP juntos: enviar data move os dois", JSON.stringify([a.etapa, v.etapa]));
+      await responder([asoC, avpC], "aceitou");
+      const [a2, v2] = [await estado(asoC), await estado(avpC)];
+      confere(a2.etapa === "agendado" && v2.etapa === "agendado" && a2.agendada === dt.d5 && v2.agendada === dt.d5,
+        "ASO e AVP juntos: resposta do QSMS move os dois", JSON.stringify([a2.etapa, v2.etapa]));
+    });
+
+    await sessao(uidSup, async () => {
+      // 7. lote misto falha inteiro
+      await enviar([avpC], dt.d5);
+      const e = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC, avpC], dt.d5]);
+      confere(e && /já mudou de etapa/.test(e.mensagem) && /Atualize a lista/.test(e.mensagem),
+        "lote misto falha inteiro: a AVP já mudou, o erro manda atualizar a lista", e?.mensagem ?? "passou");
+      const [a, v] = [await estado(asoC), await estado(avpC)];
+      confere(a.etapa === "previsto" && v.etapa === "data_proposta" && (await historico(asoC)).length === 1,
+        "lote misto falha inteiro: o ASO continua em previsto e sem histórico novo", JSON.stringify([a.etapa, v.etapa]));
+    });
+
+    await sessao(uidSup, async () => {
+      // 8. regras de lote
+      const dif = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC, avpD], dt.d5]);
+      confere(dif && /mesmo colaborador/.test(dif.mensagem),
+        "lote de colaboradores diferentes recusado", dif?.mensagem ?? "passou");
+      const mesmoTipo = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC, asoC], dt.d5]);
+      confere(mesmoTipo !== null, "lote com o mesmo item duas vezes recusado", "passou");
+      const tres = await tentar(
+        `select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC, avpC, avpD], dt.d5]
+      );
+      confere(tres !== null, "lote com 3 itens recusado", "passou");
+      const vazio = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[], dt.d5]);
+      confere(vazio !== null, "lote vazio recusado", "passou");
+      const inexistente = await tentar(
+        `select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [["00000000-0000-0000-0000-000000000000"], dt.d5]
+      );
+      confere(inexistente !== null, "item inexistente recusado", "passou");
+      const intactos = [await estado(asoC), await estado(avpC), await estado(avpD)].every((x) => x.etapa === "previsto");
+      confere(intactos, "lotes recusados não mudam nenhum item");
+    });
+
+    await sessao(uidSup, async () => {
+      // 9. segunda chamada recusada (clique duplo em "Registrar e abrir e-mail")
+      await enviar([asoC], dt.d5);
+      const dupla = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC], dt.d5]);
+      confere(dupla && /já mudou de etapa/.test(dupla.mensagem),
+        "segunda chamada recusada: erro \"já mudou de etapa\"", dupla?.mensagem ?? "passou");
+      const n = (await historico(asoC)).filter((x) => x.etapa_de === "previsto" && x.etapa_para === "data_proposta").length;
+      confere(n === 1, "segunda chamada recusada: uma só linha previsto→data_proposta no histórico", `n = ${n}`);
+    });
+
+    await sessao(uidSup, async () => {
+      // 10. anotação não zera etapa_desde
+      const antes = await estado(asoH);
+      const nHist = (await historico(asoH)).length;
+      await client.query(`select public.fn_reenviar_email_qsms($1::uuid[])`, [[asoH]]);
+      const depois = await estado(asoH);
+      const novas = (await historico(asoH)).filter((x) => x.etapa_de === "data_proposta" && x.etapa_para === "data_proposta");
+      confere(depois.etapa === "data_proposta"
+        && depois.etapa_desde.getTime() === antes.etapa_desde.getTime()
+        && depois.sla_vence_em.getTime() === antes.sla_vence_em.getTime()
+        && novas.length === 1 && novas[0].observacao === "E-mail reenviado ao QSMS."
+        && novas[0].autor === uidSup && (await historico(asoH)).length === nHist + 1,
+        "anotação não zera etapa_desde: reenvio de e-mail grava uma linha etapa_de = etapa_para",
+        JSON.stringify({ antes: antes.etapa_desde, depois: depois.etapa_desde, novas: novas.length }));
+
+      await client.query(`select public.fn_anotar_item($1, '  Ligou para o QSMS.  ')`, [asoH]);
+      const apos = await estado(asoH);
+      const nota = (await historico(asoH)).find((x) => x.observacao === "Ligou para o QSMS.");
+      confere(nota && nota.etapa_de === "data_proposta" && nota.etapa_para === "data_proposta"
+        && apos.etapa_desde.getTime() === antes.etapa_desde.getTime()
+        && apos.sla_vence_em.getTime() === antes.sla_vence_em.getTime(),
+        "anotar item: texto aparado, em qualquer etapa aberta, sem mexer em etapa_desde nem no SLA",
+        JSON.stringify(nota));
+
+      const curta = await tentar(`select public.fn_anotar_item($1, ' ab ')`, [asoH]);
+      confere(curta !== null, "anotar item: menos de 3 caracteres recusado", "passou");
+      const reenvioErrado = await tentar(`select public.fn_reenviar_email_qsms($1::uuid[])`, [[asoC]]);
+      confere(reenvioErrado && /já mudou de etapa/.test(reenvioErrado.mensagem),
+        "reenviar e-mail: fora de data_proposta recusado", reenvioErrado?.mensagem ?? "passou");
+    });
+
+    await sessao(uidSup, async () => {
+      // 11. tratativa: inapto -> aguardando QSMS -> inapto
+      const semTexto = await tentar(`select public.fn_enviar_tratativa_qsms($1, '   ')`, [asoE]);
+      confere(semTexto !== null, "tratativa: texto obrigatório para enviar ao QSMS", "passou");
+      await client.query(`select public.fn_enviar_tratativa_qsms($1, 'Exames complementares feitos.')`, [asoE]);
+      const t = await estado(asoE);
+      const ht = (await historico(asoE)).find((x) => x.etapa_para === "tratativa_com_qsms");
+      confere(t.etapa === "tratativa_com_qsms" && ht && ht.observacao.includes("Exames complementares feitos."),
+        "tratativa: inapto → aguardando QSMS, com o texto no histórico", JSON.stringify(t.etapa));
+      const { rows: [sla] } = await client.query(
+        `select sla_vence_em = public.fn_somar_dias_uteis(now(), 3) as igual
+           from itens_pendencia where id = $1`, [asoE]
+      );
+      confere(sla.igual === true, "tratativa_com_qsms: SLA de 3 dias úteis");
+      const dupla = await tentar(`select public.fn_enviar_tratativa_qsms($1, 'de novo')`, [asoE]);
+      confere(dupla && /já mudou de etapa/.test(dupla.mensagem),
+        "tratativa: segunda chamada recusada", dupla?.mensagem ?? "passou");
+      await client.query(`select public.fn_tratativa_devolvida($1, 'QSMS pediu o laudo.')`, [asoE]);
+      const d = await estado(asoE);
+      confere(d.etapa === "inapto_em_tratativa" && d.sla_vence_em === null,
+        "tratativa: QSMS pediu mais → de volta a inapto em tratativa", JSON.stringify(d));
+    });
+
+    await sessao(uidSup, async () => {
+      // 12. fez e apto a partir da tratativa
+      await client.query(`select public.fn_enviar_tratativa_qsms($1, 'Resolvido.')`, [asoE]);
+      const semDoc = await tentar(
+        `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto')`, [asoE]
+      );
+      confere(semDoc && /Anexe o ASO/.test(semDoc.mensagem),
+        "fez e apto na tratativa continua exigindo o ASO anexado", semDoc?.mensagem ?? "passou");
+      await client.query(
+        `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto', null,
+                'acomp/aso-teste.pdf')`, [asoE]
+      );
+      const c = await estado(asoE);
+      const { rows: prox } = await client.query(
+        `select etapa from itens_pendencia
+          where colaborador_id = $1 and tipo_requisito_id = $2 and id <> $3`, [cE, aso.id, asoE]
+      );
+      confere(c.etapa === "concluido" && prox.length === 1 && prox[0].etapa === "previsto",
+        "fez e apto a partir da tratativa: concluido e próximo ciclo aberto em previsto",
+        JSON.stringify({ etapa: c.etapa, prox }));
+    });
+
+    await sessao(uidSup, async () => {
+      // fez e apto direto do inapto em tratativa (sem passar pelo QSMS)
+      await client.query(
+        `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto', null,
+                'acomp/aso-teste.pdf')`, [asoE]
+      );
+      confere((await estado(asoE)).etapa === "concluido", "fez e apto a partir do inapto em tratativa → concluido");
+    });
+
+    await sessao(uidSup, async () => {
+      // continua valendo a partir de enviado_clinica
+      await client.query(
+        `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto', null,
+                'acomp/aso-teste.pdf')`, [asoF]
+      );
+      confere((await estado(asoF)).etapa === "concluido", "fez e apto a partir de enviado_clinica continua valendo");
+      const encerrado = await tentar(`select public.fn_anotar_item($1, 'Anotação tardia')`, [asoF]);
+      confere(encerrado !== null, "anotar item: item concluído não recebe anotação", "passou");
+      const fora = await tentar(
+        `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto', null,
+                'acomp/aso-teste.pdf')`, [asoC]
+      );
+      confere(fora !== null, "fez e apto em previsto continua recusado", "passou");
+    });
+
+    // 13. faltou / incompleto / retorno voltam a combinar data
+    for (const desfecho of ["faltou", "incompleto", "retorno_necessario"]) {
+      await sessao(uidSup, async () => {
+        await client.query(`select public.fn_registrar_desfecho($1, $2)`, [asoF, desfecho]);
+        const f = await estado(asoF);
+        confere(f.etapa === "previsto", `${desfecho} volta a combinar data: enviado_clinica → previsto`, f.etapa);
+      });
+    }
+    await sessao(uidSup, async () => {
+      await client.query(`select public.fn_registrar_desfecho($1, 'fez_inapto')`, [asoF]);
+      confere((await estado(asoF)).etapa === "inapto_em_tratativa", "fez e inapto continua indo para inapto_em_tratativa");
+    });
+
+    await sessao(uidSup, async () => {
+      // 14. datas inválidas
+      const passado = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC], dt.ontem]);
+      confere(passado !== null && passado.codigo === "23514", "data no passado recusada em enviar data ao QSMS",
+        passado ? `${passado.codigo} ${passado.mensagem}` : "passou");
+      const nula = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], null)`, [[asoC]]);
+      confere(nula !== null, "data nula recusada em enviar data ao QSMS", "passou");
+      const hoje = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], public.hoje())`, [[asoC]]);
+      confere(hoje === null, "enviar data para hoje é aceito", hoje?.mensagem);
+    });
+    await sessao(uidSup, async () => {
+      await enviar([asoC], dt.d5);
+      const semData = await tentar(`select public.fn_registrar_resposta_qsms($1::uuid[], 'sugeriu')`, [[asoC]]);
+      confere(semData !== null, "QSMS sugeriu: data sugerida obrigatória", "passou");
+      const sugPassado = await tentar(
+        `select public.fn_registrar_resposta_qsms($1::uuid[], 'sugeriu', $2::date)`, [[asoC], dt.ontem]
+      );
+      confere(sugPassado !== null, "QSMS sugeriu: data no passado recusada", "passou");
+      const respostaRuim = await tentar(`select public.fn_registrar_resposta_qsms($1::uuid[], 'talvez')`, [[asoC]]);
+      confere(respostaRuim !== null, "resposta do QSMS desconhecida recusada", "passou");
+      const foraDeEtapa = await tentar(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoC]]);
+      confere(foraDeEtapa && /já mudou de etapa/.test(foraDeEtapa.mensagem),
+        "supervisor aceitou: só vale em confirmando_supervisor", foraDeEtapa?.mensagem ?? "passou");
+      confere((await estado(asoC)).etapa === "data_proposta", "respostas recusadas não mudam o item");
+    });
+
+    // 15. permissões
+    await sessao(uidSemPerfil, async () => {
+      const e1 = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoC], dt.d5]);
+      const e2 = await tentar(`select public.fn_anotar_item($1, 'qualquer coisa')`, [asoC]);
+      const e3 = await tentar(`select public.fn_enviar_tratativa_qsms($1, 'texto')`, [asoE]);
+      confere(e1?.codigo === "42501" && e2?.codigo === "42501" && e3?.codigo === "42501",
+        "usuário sem perfil não chama as RPCs novas", JSON.stringify([e1?.codigo, e2?.codigo, e3?.codigo]));
+    });
+    const NOVAS_RPCS = [
+      "fn_enviar_data_qsms(uuid[], date, text)",
+      "fn_registrar_resposta_qsms(uuid[], text, date, time without time zone, uuid, text, text)",
+      "fn_supervisor_aceitou(uuid[], text)",
+      "fn_reenviar_email_qsms(uuid[])",
+      "fn_anotar_item(uuid, text)",
+      "fn_enviar_tratativa_qsms(uuid, text)",
+      "fn_tratativa_devolvida(uuid, text)",
+    ];
+    const grantsRpc = [];
+    for (const f of NOVAS_RPCS) {
+      const { rows } = await client.query(
+        `select has_function_privilege('anon', $1, 'execute') as anon,
+                has_function_privilege('authenticated', $1, 'execute') as auth,
+                (select prosecdef from pg_proc where oid = $1::regprocedure) as definer`, [`public.${f}`]
+      );
+      if (rows[0].anon || !rows[0].auth || !rows[0].definer) grantsRpc.push(`${f} ${JSON.stringify(rows[0])}`);
+    }
+    confere(grantsRpc.length === 0,
+      `RPCs novas: security definer, authenticated executa e anon não (${NOVAS_RPCS.length} conferidas)`,
+      grantsRpc.join("; "));
+
+    const { rows: [auxiliar] } = await client.query(
+      `select has_function_privilege('anon', 'public.fn_travar_lote_itens(uuid[], text[])', 'execute') as anon,
+              has_function_privilege('authenticated', 'public.fn_travar_lote_itens(uuid[], text[])', 'execute') as auth`
+    );
+    confere(!auxiliar.anon && !auxiliar.auth,
+      "fn_travar_lote_itens é de uso interno: ninguém a executa direto", JSON.stringify(auxiliar));
+
+    // ---- Tarefa 3 acrescenta casos aqui ------------------------------------
   } finally {
     await client.query("rollback");
     await limpar();

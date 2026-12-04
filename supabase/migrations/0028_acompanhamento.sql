@@ -165,6 +165,13 @@ begin
     return null;
   end if;
 
+  -- Sem isso o laço abaixo nem rodaria e a função devolveria p_inicio em
+  -- silêncio, escondendo um erro de quem chama.
+  if p_dias < 0 then
+    raise exception 'fn_somar_dias_uteis: p_dias não pode ser negativo (%).', p_dias
+      using errcode = 'invalid_parameter_value';
+  end if;
+
   v_local := p_inicio at time zone 'America/Sao_Paulo';
   while v_contado < p_dias loop
     v_local := v_local + interval '1 day';
@@ -384,5 +391,644 @@ left join lateral (
 where i.etapa not in ('concluido', 'cancelado');
 
 -- =============================================================================
--- Fim da seção 1. As seções 2 a 4 entram abaixo, nesta ordem.
+-- Fim da seção 1.
+-- =============================================================================
+
+-- =============================================================================
+-- Seção 2 — RPCs do fluxo de acompanhamento (spec §6.2 e §6.3)
+--
+-- Todas SECURITY DEFINER, com fn_e_operador(), `set search_path = public`,
+-- `revoke all ... from public`, `revoke all ... from anon` e
+-- `grant execute ... to authenticated` (como na 0021 e na 0027).
+--
+-- Regras de lote (RPCs que recebem p_itens): de 1 a 2 itens, do mesmo
+-- colaborador, de tipos diferentes (ASO e AVP) e na mesma etapa. As linhas são
+-- travadas em ordem de id, então dois cliques ao mesmo tempo não se cruzam. Uma
+-- recusa levanta exceção e nenhum item muda.
+--
+-- A observação do histórico vai por set_config('giro.observacao', ..., true),
+-- lida pelo trigger fn_item_registrar_historico. Anotação (sem mudar de etapa)
+-- é um insert direto em historico_item com etapa_de = etapa_para e nenhum update
+-- no item: etapa_desde e sla_vence_em não mudam.
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 2.1 Trava e valida o lote. Uso interno das RPCs abaixo: ninguém a chama
+-- direto (sem grant para authenticated). Devolve os itens já travados, em ordem
+-- de id, com a versão mais nova de cada linha.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_travar_lote_itens(p_itens uuid[], p_etapas text[])
+returns setof public.itens_pendencia
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_n            integer := coalesce(cardinality(p_itens), 0);
+  v_achados      integer;
+  v_colaboradores integer;
+  v_tipos        integer;
+  v_etapas       integer;
+  v_etapa        text;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  if v_n < 1 or v_n > 2 then
+    raise exception 'Informe de 1 a 2 itens.' using errcode = 'check_violation';
+  end if;
+
+  if exists (select 1 from unnest(p_itens) x where x is null)
+     or (select count(distinct x) from unnest(p_itens) x) <> v_n then
+    raise exception 'Os itens do lote precisam ser diferentes.' using errcode = 'check_violation';
+  end if;
+
+  -- Trava em ordem de id. Quem chega depois espera o commit de quem chegou antes
+  -- e relê as linhas abaixo já atualizadas.
+  perform 1 from public.itens_pendencia where id = any(p_itens) order by id for update;
+
+  select count(*), count(distinct colaborador_id), count(distinct tipo_requisito_id),
+         count(distinct etapa), min(etapa)
+    into v_achados, v_colaboradores, v_tipos, v_etapas, v_etapa
+    from public.itens_pendencia
+   where id = any(p_itens);
+
+  if v_achados <> v_n then
+    raise exception 'Item não encontrado.' using errcode = 'no_data_found';
+  end if;
+
+  if v_colaboradores <> 1 then
+    raise exception 'Os itens do lote precisam ser do mesmo colaborador.'
+      using errcode = 'check_violation';
+  end if;
+
+  if v_tipos <> v_n then
+    raise exception 'Os itens do lote precisam ser de tipos diferentes (ASO e AVP).'
+      using errcode = 'check_violation';
+  end if;
+
+  if v_etapas <> 1 or not (v_etapa = any(p_etapas)) then
+    raise exception 'Este item já mudou de etapa. Atualize a lista.'
+      using errcode = 'check_violation';
+  end if;
+
+  return query
+    select * from public.itens_pendencia where id = any(p_itens) order by id;
+end;
+$fn$;
+
+revoke all on function public.fn_travar_lote_itens(uuid[], text[]) from public;
+revoke all on function public.fn_travar_lote_itens(uuid[], text[]) from anon;
+revoke all on function public.fn_travar_lote_itens(uuid[], text[]) from authenticated;
+
+-- -----------------------------------------------------------------------------
+-- 2.2 Enviar a data ao QSMS: previsto (ou confirmando_supervisor, quando o
+-- supervisor recusou a sugestão) -> data_proposta
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_enviar_data_qsms(
+  p_itens       uuid[],
+  p_data        date,
+  p_observacao  text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item public.itens_pendencia;
+  v_obs  text;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  if p_data is null then
+    raise exception 'Informe a data enviada ao QSMS.' using errcode = 'check_violation';
+  end if;
+
+  if p_data < public.hoje() then
+    raise exception 'A data enviada ao QSMS não pode estar no passado.'
+      using errcode = 'check_violation';
+  end if;
+
+  v_obs := 'Data ' || to_char(p_data, 'DD/MM/YYYY') || ' enviada ao QSMS.'
+           || coalesce(' ' || nullif(btrim(p_observacao), ''), '');
+
+  for v_item in
+    select * from public.fn_travar_lote_itens(p_itens, array['previsto', 'confirmando_supervisor'])
+  loop
+    perform set_config('giro.observacao', v_obs, true);
+
+    update public.itens_pendencia
+       set etapa = 'data_proposta',
+           data_liberacao_proposta = p_data,
+           data_sugerida_qsms = null
+     where id = v_item.id;
+  end loop;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.3 Registrar a resposta do QSMS: só em data_proposta
+--   'aceitou'  -> agendado, na data enviada (hora e clínica opcionais)
+--   'sugeriu'  -> confirmando_supervisor, guardando a data que o QSMS sugeriu
+--   'sem_data' -> previsto (volta a combinar com o supervisor)
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_registrar_resposta_qsms(
+  p_itens          uuid[],
+  p_resposta       text,
+  p_data_sugerida  date default null,
+  p_hora           time default null,
+  p_clinica_id     uuid default null,
+  p_clinica        text default null,
+  p_observacao     text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item    public.itens_pendencia;
+  v_clinica public.clinicas;
+  v_nome    text := nullif(btrim(p_clinica), '');
+  v_end     text;
+  v_extra   text := coalesce(' ' || nullif(btrim(p_observacao), ''), '');
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  if p_resposta is null or p_resposta not in ('aceitou', 'sugeriu', 'sem_data') then
+    raise exception 'Resposta do QSMS inválida: %', coalesce(p_resposta, '(vazia)')
+      using errcode = 'check_violation';
+  end if;
+
+  if p_resposta = 'sugeriu' then
+    if p_data_sugerida is null then
+      raise exception 'Informe a data que o QSMS sugeriu.' using errcode = 'check_violation';
+    end if;
+    if p_data_sugerida < public.hoje() then
+      raise exception 'A data sugerida pelo QSMS não pode estar no passado.'
+        using errcode = 'check_violation';
+    end if;
+  end if;
+
+  -- Clínica do cadastro preenche nome e endereço; o texto livre continua aceito
+  -- (como em fn_agendar). Nos dois casos é opcional.
+  if p_resposta = 'aceitou' and p_clinica_id is not null then
+    select * into v_clinica from public.clinicas where id = p_clinica_id and ativo;
+    if not found then
+      raise exception 'Clínica inexistente ou inativa.' using errcode = 'no_data_found';
+    end if;
+    v_nome := v_clinica.nome;
+    v_end  := v_clinica.endereco;
+  end if;
+
+  for v_item in
+    select * from public.fn_travar_lote_itens(p_itens, array['data_proposta'])
+  loop
+    if p_resposta = 'aceitou' then
+      if v_item.data_liberacao_proposta is null then
+        raise exception 'O item não tem data enviada ao QSMS.' using errcode = 'check_violation';
+      end if;
+
+      perform set_config('giro.observacao',
+        'QSMS aceitou a data ' || to_char(v_item.data_liberacao_proposta, 'DD/MM/YYYY') || '.' || v_extra, true);
+
+      update public.itens_pendencia
+         set etapa = 'agendado',
+             data_agendada = data_liberacao_proposta,
+             hora_agendada = p_hora,
+             clinica_id = p_clinica_id,
+             clinica = v_nome,
+             endereco = v_end,
+             compareceu = null,
+             desfecho = null,
+             dados_informados_em = null
+       where id = v_item.id;
+
+    elsif p_resposta = 'sugeriu' then
+      perform set_config('giro.observacao',
+        'QSMS sugeriu ' || to_char(p_data_sugerida, 'DD/MM/YYYY') || '.' || v_extra, true);
+
+      update public.itens_pendencia
+         set etapa = 'confirmando_supervisor',
+             data_sugerida_qsms = p_data_sugerida
+       where id = v_item.id;
+
+    else
+      perform set_config('giro.observacao',
+        'QSMS não tem data. Voltou a combinar com o supervisor.' || v_extra, true);
+
+      update public.itens_pendencia
+         set etapa = 'previsto',
+             data_liberacao_proposta = null,
+             data_sugerida_qsms = null
+       where id = v_item.id;
+    end if;
+  end loop;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.4 Supervisor aceitou a data sugerida pelo QSMS:
+-- confirmando_supervisor -> agendado
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_supervisor_aceitou(
+  p_itens       uuid[],
+  p_observacao  text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item public.itens_pendencia;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  for v_item in
+    select * from public.fn_travar_lote_itens(p_itens, array['confirmando_supervisor'])
+  loop
+    if v_item.data_sugerida_qsms is null then
+      raise exception 'O item não tem data sugerida pelo QSMS.' using errcode = 'check_violation';
+    end if;
+
+    perform set_config('giro.observacao',
+      'Supervisor aceitou a data ' || to_char(v_item.data_sugerida_qsms, 'DD/MM/YYYY')
+      || ' sugerida pelo QSMS.' || coalesce(' ' || nullif(btrim(p_observacao), ''), ''), true);
+
+    update public.itens_pendencia
+       set etapa = 'agendado',
+           data_agendada = data_sugerida_qsms,
+           compareceu = null,
+           desfecho = null,
+           dados_informados_em = null
+     where id = v_item.id;
+  end loop;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.5 Reenviar o e-mail ao QSMS: só anota, em data_proposta. Não muda a etapa
+-- nem toca no item (etapa_desde e sla_vence_em ficam como estão).
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_reenviar_email_qsms(p_itens uuid[])
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item public.itens_pendencia;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  for v_item in
+    select * from public.fn_travar_lote_itens(p_itens, array['data_proposta'])
+  loop
+    insert into public.historico_item (item_id, etapa_de, etapa_para, autor, observacao)
+    values (v_item.id, v_item.etapa, v_item.etapa, auth.uid(), 'E-mail reenviado ao QSMS.');
+  end loop;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.6 Anotar no item (andamento): em qualquer etapa aberta, sem mudar nada além
+-- do histórico. O texto, já aparado, precisa de pelo menos 3 caracteres.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_anotar_item(p_item_id uuid, p_texto text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item  public.itens_pendencia;
+  v_texto text := btrim(coalesce(p_texto, ''), E' \t\r\n');
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  if char_length(v_texto) < 3 then
+    raise exception 'A anotação precisa ter pelo menos 3 caracteres.'
+      using errcode = 'check_violation';
+  end if;
+
+  select * into v_item
+    from public.fn_travar_lote_itens(
+      array[p_item_id],
+      array['previsto', 'data_solicitada', 'data_proposta', 'confirmando_supervisor', 'agendado',
+            'enviado_clinica', 'aguardando_documento', 'inapto_em_tratativa', 'tratativa_com_qsms']
+    );
+
+  insert into public.historico_item (item_id, etapa_de, etapa_para, autor, observacao)
+  values (v_item.id, v_item.etapa, v_item.etapa, auth.uid(), v_texto);
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.7 Tratativa do inapto com o QSMS
+--   inapto_em_tratativa -> tratativa_com_qsms (o texto é obrigatório: vai também
+--   no e-mail)
+--   tratativa_com_qsms  -> inapto_em_tratativa (o QSMS pediu mais)
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_enviar_tratativa_qsms(p_item_id uuid, p_texto text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item  public.itens_pendencia;
+  v_texto text := nullif(btrim(coalesce(p_texto, ''), E' \t\r\n'), '');
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  if v_texto is null then
+    raise exception 'Descreva o que foi resolvido na tratativa.' using errcode = 'check_violation';
+  end if;
+
+  select * into v_item
+    from public.fn_travar_lote_itens(array[p_item_id], array['inapto_em_tratativa']);
+
+  perform set_config('giro.observacao', 'Tratativa enviada ao QSMS: ' || v_texto, true);
+
+  update public.itens_pendencia
+     set etapa = 'tratativa_com_qsms'
+   where id = v_item.id;
+end;
+$fn$;
+
+create or replace function public.fn_tratativa_devolvida(p_item_id uuid, p_texto text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item  public.itens_pendencia;
+  v_texto text := nullif(btrim(coalesce(p_texto, ''), E' \t\r\n'), '');
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para acompanhar o agendamento.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  select * into v_item
+    from public.fn_travar_lote_itens(array[p_item_id], array['tratativa_com_qsms']);
+
+  perform set_config('giro.observacao',
+    'QSMS pediu mais na tratativa.' || coalesce(' ' || v_texto, ''), true);
+
+  update public.itens_pendencia
+     set etapa = 'inapto_em_tratativa'
+   where id = v_item.id;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.8 fn_registrar_resultado — cópia da definição vigente (0020, conferida com
+-- pg_get_functiondef). Muda só a checagem de etapa: "fez e apto" também vale
+-- em inapto_em_tratativa e tratativa_com_qsms. O ASO apto anexado segue
+-- obrigatório (0018/0021).
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_registrar_resultado(
+  p_item_id         uuid,
+  p_desfecho        text,
+  p_data_documento  date default null,
+  p_data_realizado  date default null,
+  p_resultado       text default null,
+  p_medico          text default null,
+  p_documento_url   text default null,
+  p_observacoes     text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item          public.itens_pendencia;
+  v_evento_id     uuid;
+  v_periodicidade integer;
+  v_proximo_venc  date;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Apenas QSMS e supervisão registra o resultado do exame.'
+      using errcode = 'insufficient_privilege';
+  end if;
+
+  -- Os outros quatro desfechos não fecham o ciclo nem pedem documento.
+  if p_desfecho is distinct from 'fez_apto' then
+    perform public.fn_registrar_desfecho(p_item_id, p_desfecho, p_observacoes);
+    return null;
+  end if;
+
+  -- Guarda de acesso: existência do item e permissão.
+  v_item := public.fn_exigir_acesso_ao_item(p_item_id);
+
+  -- Trava de linha (0020): quem chega depois espera o commit de quem chegou
+  -- antes e relê o item atualizado, então a checagem de etapa abaixo enxerga
+  -- o resultado da primeira chamada.
+  select * into v_item from public.itens_pendencia where id = p_item_id for update;
+
+  -- 0028: o inapto resolvido (em tratativa, com ou sem o QSMS) também fecha o
+  -- ciclo com o ASO apto.
+  if v_item.etapa not in ('enviado_clinica', 'inapto_em_tratativa', 'tratativa_com_qsms') then
+    raise exception 'O resultado só é registrado depois do envio à clínica ou durante a tratativa do inapto.'
+      using errcode = 'check_violation';
+  end if;
+
+  if nullif(btrim(p_documento_url), '') is null then
+    raise exception 'Anexe o ASO para registrar "fez e apto".'
+      using errcode = 'check_violation';
+  end if;
+
+  if p_data_documento is null then
+    raise exception 'Informe a data do documento.' using errcode = 'check_violation';
+  end if;
+
+  if p_data_documento > public.hoje() then
+    raise exception 'A data do documento não pode estar no futuro.' using errcode = 'check_violation';
+  end if;
+
+  if p_data_realizado > public.hoje() then
+    raise exception 'A data de realização não pode estar no futuro.' using errcode = 'check_violation';
+  end if;
+
+  if p_resultado is null or p_resultado not in ('apto','apto_com_restricao') then
+    raise exception 'Resultado inválido para "fez e apto": %', coalesce(p_resultado, '(vazio)')
+      using errcode = 'check_violation';
+  end if;
+
+  insert into public.eventos_requisito (
+    colaborador_id, tipo_requisito_id, data_realizado, data_documento,
+    resultado, clinica, medico, documento_url, observacoes, registrado_por
+  ) values (
+    v_item.colaborador_id, v_item.tipo_requisito_id,
+    coalesce(p_data_realizado, v_item.data_agendada), p_data_documento,
+    p_resultado, v_item.clinica, coalesce(p_medico, v_item.medico),
+    p_documento_url, p_observacoes, auth.uid()
+  )
+  returning id into v_evento_id;
+
+  perform set_config('giro.observacao',
+    coalesce(p_observacoes, 'Fez o exame e está apto. ASO anexado. Resultado: ' || p_resultado), true);
+
+  update public.itens_pendencia
+     set etapa = 'concluido',
+         desfecho = 'fez_apto',
+         compareceu = true,
+         evento_id = v_evento_id
+   where id = p_item_id;
+
+  select periodicidade_meses into v_periodicidade
+    from public.tipos_requisito where id = v_item.tipo_requisito_id;
+
+  v_proximo_venc := (coalesce(p_data_realizado, p_data_documento)
+                     + (v_periodicidade || ' months')::interval)::date;
+
+  insert into public.itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa)
+  values (v_item.colaborador_id, v_item.tipo_requisito_id, v_proximo_venc, 'previsto')
+  on conflict do nothing;
+
+  return v_evento_id;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.9 fn_registrar_desfecho — cópia da definição vigente (0021, conferida com
+-- pg_get_functiondef). Muda só o destino de faltou, incompleto e
+-- retorno_necessario: `previsto` (a Adriana volta a combinar a data) em vez de
+-- `data_solicitada`.
+-- -----------------------------------------------------------------------------
+create or replace function public.fn_registrar_desfecho(
+  p_item_id uuid,
+  p_desfecho text,
+  p_observacao text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_item     public.itens_pendencia;
+  v_proxima  text;
+  v_rotulo   text;
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Apenas QSMS e supervisão registra o desfecho do exame.' using errcode = 'insufficient_privilege';
+  end if;
+
+  -- 0021: "fez e apto" só com o ASO anexado, por Registrar resultado.
+  if p_desfecho = 'fez_apto' then
+    raise exception 'Para "fez e apto", use Registrar resultado com o ASO anexado.'
+      using errcode = 'check_violation';
+  end if;
+
+  v_item := public.fn_exigir_acesso_ao_item(p_item_id);
+
+  if v_item.etapa <> 'enviado_clinica' then
+    raise exception 'O desfecho só é registrado depois do envio à clínica.'
+      using errcode = 'check_violation';
+  end if;
+
+  v_proxima := case p_desfecho
+    when 'fez_inapto'         then 'inapto_em_tratativa'
+    when 'faltou'             then 'previsto'
+    when 'incompleto'         then 'previsto'
+    when 'retorno_necessario' then 'previsto'
+  end;
+
+  if v_proxima is null then
+    raise exception 'Desfecho inválido: %', p_desfecho using errcode = 'check_violation';
+  end if;
+
+  v_rotulo := case p_desfecho
+    when 'fez_inapto'         then 'Fez o exame e foi considerado inapto.'
+    when 'faltou'             then 'Faltou ao exame.'
+    when 'incompleto'         then 'Foi à clínica mas não fez todos os exames.'
+    when 'retorno_necessario' then 'Fez o exame, houve alteração e é preciso retornar.'
+  end;
+
+  perform set_config('giro.observacao', coalesce(p_observacao, v_rotulo), true);
+
+  if v_proxima = 'previsto' then
+    -- Novo ciclo a combinar com o supervisor: o agendamento velho só confunde.
+    update public.itens_pendencia
+       set etapa = v_proxima,
+           desfecho = p_desfecho,
+           compareceu = (p_desfecho <> 'faltou'),
+           data_liberacao_proposta = null,
+           clinica_id = null,
+           data_agendada = null,
+           hora_agendada = null,
+           dados_informados_em = null
+     where id = p_item_id;
+  else
+    update public.itens_pendencia
+       set etapa = v_proxima,
+           desfecho = p_desfecho,
+           compareceu = true
+     where id = p_item_id;
+  end if;
+end;
+$fn$;
+
+-- -----------------------------------------------------------------------------
+-- 2.10 Permissões das RPCs desta seção (as duas funções redefinidas repetem as
+-- permissões que já tinham, para a migration valer sozinha)
+-- -----------------------------------------------------------------------------
+revoke all on function public.fn_enviar_data_qsms(uuid[], date, text) from public;
+revoke all on function public.fn_registrar_resposta_qsms(uuid[], text, date, time, uuid, text, text) from public;
+revoke all on function public.fn_supervisor_aceitou(uuid[], text) from public;
+revoke all on function public.fn_reenviar_email_qsms(uuid[]) from public;
+revoke all on function public.fn_anotar_item(uuid, text) from public;
+revoke all on function public.fn_enviar_tratativa_qsms(uuid, text) from public;
+revoke all on function public.fn_tratativa_devolvida(uuid, text) from public;
+revoke all on function public.fn_registrar_resultado(uuid, text, date, date, text, text, text, text) from public;
+revoke all on function public.fn_registrar_desfecho(uuid, text, text) from public;
+
+revoke all on function public.fn_enviar_data_qsms(uuid[], date, text) from anon;
+revoke all on function public.fn_registrar_resposta_qsms(uuid[], text, date, time, uuid, text, text) from anon;
+revoke all on function public.fn_supervisor_aceitou(uuid[], text) from anon;
+revoke all on function public.fn_reenviar_email_qsms(uuid[]) from anon;
+revoke all on function public.fn_anotar_item(uuid, text) from anon;
+revoke all on function public.fn_enviar_tratativa_qsms(uuid, text) from anon;
+revoke all on function public.fn_tratativa_devolvida(uuid, text) from anon;
+revoke all on function public.fn_registrar_resultado(uuid, text, date, date, text, text, text, text) from anon;
+revoke all on function public.fn_registrar_desfecho(uuid, text, text) from anon;
+
+grant execute on function public.fn_enviar_data_qsms(uuid[], date, text) to authenticated;
+grant execute on function public.fn_registrar_resposta_qsms(uuid[], text, date, time, uuid, text, text) to authenticated;
+grant execute on function public.fn_supervisor_aceitou(uuid[], text) to authenticated;
+grant execute on function public.fn_reenviar_email_qsms(uuid[]) to authenticated;
+grant execute on function public.fn_anotar_item(uuid, text) to authenticated;
+grant execute on function public.fn_enviar_tratativa_qsms(uuid, text) to authenticated;
+grant execute on function public.fn_tratativa_devolvida(uuid, text) to authenticated;
+grant execute on function public.fn_registrar_resultado(uuid, text, date, date, text, text, text, text) to authenticated;
+grant execute on function public.fn_registrar_desfecho(uuid, text, text) to authenticated;
+
+-- =============================================================================
+-- Fim da seção 2. As seções 3 e 4 entram abaixo, nesta ordem.
 -- =============================================================================
