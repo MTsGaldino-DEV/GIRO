@@ -314,7 +314,7 @@ Matheus em 04/12/2026, junto com o pedido deste plano.
   - `enviarTratativaQsms`, com `item_id` e `texto`.
   - `tratativaDevolvida`, com `item_id` e `texto`.
   - Devolvem `email`: `enviarDataQsms`, `reenviarEmailQsms`, `enviarTratativaQsms` e `registrarRespostaSupervisor` quando o supervisor recusou. A RPC grava primeiro; o e-mail só é montado se ela passou.
-- Ajuste em `registrarResultado`: `ETAPAS_DO_RESULTADO = ["agendado","enviado_clinica","inapto_em_tratativa","tratativa_com_qsms"]`. O envio à clínica (`fn_enviar_clinica`) só é gravado quando o item está em `agendado`. Mensagens de desfecho: `faltou`, `incompleto` e `retorno_necessario` → "Volta para combinar nova data com o supervisor."
+- Ajuste em `registrarResultado`: `ETAPAS_DO_RESULTADO = ["agendado","enviado_clinica","inapto_em_tratativa","tratativa_com_qsms"]`. O envio à clínica (`fn_enviar_clinica`) só é gravado quando o item está em `agendado`. Mensagens de desfecho: `faltou`, `incompleto` e `retorno_necessario` → "Volta para combinar nova data com o supervisor." Em `inapto_em_tratativa` e `tratativa_com_qsms`, o formulário de resultado só oferece "Fez e apto", porque os outros desfechos não valem ali.
 - Formulários (cliente): o botão de confirmar se chama **"Registrar e abrir e-mail"** quando a ação devolve e-mail. Depois de `ok`, o formulário faz `window.location.href = email.href` e mostra `<EmailPronto>`. A caixa "Incluir também a AVP (vence em N dias)" vem marcada por padrão quando `irmao` existe. Nas respostas, o irmão enviado junto entra sem perguntar, e o formulário mostra "Vale também para a AVP".
 
 - [ ] **Passo 1: Escrever `scripts/teste-acompanhamento-ui.mjs`:**
