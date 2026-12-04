@@ -598,6 +598,19 @@ async function main() {
       }
     };
 
+    // Escrita que deve funcionar: devolve null se afetou 1 linha, ou o motivo.
+    const alterouLinha = async (sql, params) => {
+      await client.query("savepoint escrita_ok");
+      try {
+        const { rowCount } = await client.query(sql, params);
+        return rowCount >= 1 ? null : `nenhuma linha afetada: ${sql}`;
+      } catch (e) {
+        return `${e.code}: ${e.message}`;
+      } finally {
+        await client.query("rollback to savepoint escrita_ok");
+      }
+    };
+
     await sessao(c.uidA, async () => {
       const motivo =
         (await barrada(`update perfis set papel = 'admin' where id = $1`, [c.uidA])) ??
@@ -608,13 +621,23 @@ async function main() {
       else erro("supervisor A NÃO escreve em perfis", motivo);
     });
 
+    // 0028: o cadastro de supervisores (Gestão -> Cadastros) passa a ser do
+    // operador, não só de QSMS e admin. Quem não tem perfil continua barrado.
     await sessao(c.uidA, async () => {
+      const falha =
+        (await alterouLinha(`update supervisores set nome = 'Supervisor B (editado)' where id = $1`, [c.supB])) ??
+        (await alterouLinha(`insert into supervisores (nome, email) values ('Novo', $1)`, [EMAILS[5]]));
+      if (!falha) ok("supervisor A escreve em supervisores (cadastro da Gestão, 0028)");
+      else erro("supervisor A escreve em supervisores (cadastro da Gestão, 0028)", falha);
+    });
+
+    await sessao(c.uidSemPerfil, async () => {
       const motivo =
         (await barrada(`update supervisores set nome = 'HACK' where id = $1`, [c.supB])) ??
         (await barrada(`insert into supervisores (nome, email) values ('HACK', $1)`, [EMAILS[5]])) ??
         (await barrada(`delete from supervisores where id = $1`, [c.supB]));
-      if (!motivo) ok("supervisor A NÃO escreve em supervisores");
-      else erro("supervisor A NÃO escreve em supervisores", motivo);
+      if (!motivo) ok("usuário sem perfil NÃO escreve em supervisores");
+      else erro("usuário sem perfil NÃO escreve em supervisores", motivo);
     });
 
     await sessao(c.uidA, async () => {

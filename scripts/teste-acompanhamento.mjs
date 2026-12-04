@@ -1004,8 +1004,8 @@ async function main() {
       const { rows: [v] } = await client.query(
         `select dias_desde_conclusao from vw_pendencias_geset where evento_id = $1`, [evApto]
       );
-      // hoje() é a data de São Paulo e criado_em::date é a data no fuso da sessão: até 1 dia de diferença
-      confere(v && v.dias_desde_conclusao >= 9 && v.dias_desde_conclusao <= 10,
+      // os dois lados são datas de São Paulo: sem folga de fuso
+      confere(v && v.dias_desde_conclusao === 10,
         "vw_pendencias_geset: dias_desde_conclusao conta desde a criação do evento", JSON.stringify(v));
     });
     await sessao(uidSemPerfil, async () => {
@@ -1019,6 +1019,40 @@ async function main() {
     );
     confere(!gcob.anon && gcob.auth && gcob.definer,
       "fn_registrar_cobranca_geset: security definer, authenticated executa e anon não", JSON.stringify(gcob));
+
+    // ---- cadastro de supervisores e vínculo de nomes (fn_e_qsms -> fn_e_operador) ----
+    console.log("\nCadastro de supervisores");
+    await sessao(uidSup, async () => {
+      // O que a tela Gestão -> Cadastros faz: upsert por e-mail (insert e update) e exclusão.
+      const upsert = () => client.query(
+        `insert into supervisores (nome, email, ativo) values ($1, 'acomp-cadastro@exemplo.invalido', true)
+         on conflict (email) do update set nome = excluded.nome, ativo = true returning id`,
+        ["Supervisor Cadastro Teste"]
+      );
+      
+      const r1 = await upsert();
+      const r2 = await upsert();
+      confere(r1.rowCount === 1 && r2.rowCount === 1 && r1.rows[0].id === r2.rows[0].id,
+        "supervisor sem vínculo faz o upsert de supervisores (cadastro da Gestão)", JSON.stringify([r1.rows, r2.rows]));
+      const del = await client.query(`delete from supervisores where id = $1`, [r1.rows[0].id]);
+      confere(del.rowCount === 1, "supervisor sem vínculo exclui supervisor", `rowCount = ${del.rowCount}`);
+
+      const { rows: [s1] } = await client.query(
+        `insert into supervisores (nome, email) values ('Supervisor Apelido', 'acomp-apelido@exemplo.invalido') returning id`
+      );
+      const vinculo = await tentar(`select public.fn_vincular_apelido_supervisor('Acomp Apelido Teste', $1)`, [s1.id]);
+      confere(!vinculo, "supervisor sem vínculo vincula nome da NEO (fn_vincular_apelido_supervisor)", vinculo?.mensagem);
+    });
+    await sessao(uidSemPerfil, async () => {
+      const ins = await tentar(
+        `insert into supervisores (nome, email) values ('HACK', 'acomp-hack@exemplo.invalido')`
+      );
+      confere(ins?.codigo === "42501", "usuário sem perfil não escreve em supervisores",
+        ins ? `${ins.codigo} ${ins.mensagem}` : "passou");
+      const vinc = await tentar(`select public.fn_vincular_apelido_supervisor('x y', gen_random_uuid())`);
+      confere(vinc?.codigo === "42501", "usuário sem perfil não vincula nome da NEO",
+        vinc ? `${vinc.codigo} ${vinc.mensagem}` : "passou");
+    });
 
     // ---- conversão dos itens em andamento (Tarefa 3) ------------------------
     console.log("\nConversão");

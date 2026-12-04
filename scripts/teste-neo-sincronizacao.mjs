@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
+import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -163,6 +164,13 @@ async function main() {
   await client.query("begin");
   try {
     if (ENSAIO) await aplicarMigrationsNaTransacao();
+    // 0028: o vínculo de nomes passa a valer para o operador; carrega a migration
+    // na transação (desfeita) se o banco ainda não a tem.
+    await aplicarSePendente(
+      client,
+      "0028_acompanhamento.sql",
+      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+    );
 
     // ---- fixtures -------------------------------------------------------------
     const colab = async (matricula, extra = {}) => {
@@ -249,7 +257,7 @@ async function main() {
     });
     await sessao(uidSup, async () => {
       const f = await tentar(`select fn_vincular_apelido_supervisor($1, $2)`, ["x y", supA]);
-      confere(!f.ok && f.codigo === "42501", "supervisor não vincula (42501)", f.ok ? "passou" : `${f.codigo} ${f.mensagem}`);
+      confere(f.ok, "supervisor vincula (0028: operador, não só QSMS e admin)", f.mensagem);
     });
     await sessao(uidSemPerfil, async () => {
       const f = await tentar(`select fn_vincular_apelido_supervisor($1, $2)`, ["x y", supA]);

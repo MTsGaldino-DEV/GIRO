@@ -1356,7 +1356,7 @@ select
   c.foto_url,
   s.nome                as supervisor_nome,
   u.geset_cobrado_em,
-  (public.hoje() - u.criado_em::date) as dias_desde_conclusao
+  (public.hoje() - (u.criado_em at time zone 'America/Sao_Paulo')::date) as dias_desde_conclusao
 from ultimo u
 join public.colaboradores c on c.id = u.colaborador_id
 join public.tipos_requisito t on t.id = u.tipo_requisito_id
@@ -1387,16 +1387,59 @@ grant select on public.vw_pendencias_geset to authenticated;
 --              storage.objects.asos_delete_dono_ou_qsms (DELETE),
 --              storage.objects.asos_update_qsms (UPDATE)
 --
--- Nenhuma delas é usada pela Adriana no fluxo de acompanhamento (que passa por
--- RPCs com fn_e_operador(), pela conferência de ASO e pelo GESET, todos já
--- liberados ao operador na 0019 e na 0027). Trocar por fn_e_operador() daria
--- escrita em cadastros (supervisores, tipos de requisito) e exclusão de ASO a
--- TODO perfil `supervisor`, não só à Adriana, e isso é uma decisão de acesso, não
--- uma consequência do fluxo. Por isso nada é alterado aqui e as seis ficam
--- restritas a admin (as contas `qsms` são desativadas na virada).
--- A política de UPDATE do bucket `asos` (0022) continua como está de propósito: é
--- uma proteção, e o app não faz UPDATE nesse bucket.
+-- Decisão (Matheus, via controlador): a Adriana é `supervisor` sem equipe e vê
+-- Gestão -> Cadastros, então passam a `fn_e_operador()` só o cadastro de
+-- supervisores (política supervisores_escrita_qsms) e o vínculo de nomes da NEO
+-- (fn_vincular_apelido_supervisor). As outras quatro ficam como estão, restritas
+-- a admin depois que as contas `qsms` forem desativadas na virada: perfis
+-- (leitura de todos os perfis), tipos_requisito (catálogo), alertas_enviados
+-- (log do digest) e as duas do bucket `asos`. A política de UPDATE do bucket
+-- `asos` (0022) continua como está de propósito: é uma proteção, e o app não
+-- faz UPDATE nesse bucket.
 -- -----------------------------------------------------------------------------
+drop policy if exists supervisores_escrita_qsms on public.supervisores;
+create policy supervisores_escrita_qsms on public.supervisores
+  for all to authenticated
+  using (public.fn_e_operador())
+  with check (public.fn_e_operador());
+
+-- Cópia da definição vigente (conferida com pg_get_functiondef). Muda só a guarda.
+create or replace function public.fn_vincular_apelido_supervisor(p_texto text, p_supervisor_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $fn$
+declare
+  v_texto text := public.fn_normalizar_texto(p_texto);
+begin
+  if not public.fn_e_operador() then
+    raise exception 'Usuário sem permissão para vincular nomes de supervisor.'
+      using errcode = '42501';
+  end if;
+
+  if v_texto is null then
+    raise exception 'Informe o nome do supervisor como aparece na NEO (o texto está vazio).'
+      using errcode = '22023';
+  end if;
+
+  if not exists (select 1 from public.supervisores where id = p_supervisor_id) then
+    raise exception 'Supervisor não encontrado.'
+      using errcode = '22023';
+  end if;
+
+  insert into public.supervisor_apelidos (texto_normalizado, supervisor_id, criado_por)
+  values (v_texto, p_supervisor_id, auth.uid())
+  on conflict (texto_normalizado) do update
+    set supervisor_id = excluded.supervisor_id,
+        criado_por    = excluded.criado_por,
+        criado_em     = now();
+end;
+$fn$;
+
+revoke all on function public.fn_vincular_apelido_supervisor(text, uuid) from public;
+revoke all on function public.fn_vincular_apelido_supervisor(text, uuid) from anon;
+grant execute on function public.fn_vincular_apelido_supervisor(text, uuid) to authenticated;
 
 -- -----------------------------------------------------------------------------
 -- 4.2 Conversão dos itens em andamento (spec §8). SEMPRE POR ÚLTIMO neste arquivo.
