@@ -277,7 +277,19 @@ function EnviarData({
 
       <div>
         <label className="label" htmlFor={`${id}-data`}>Data para o exame</label>
-        <input id={`${id}-data`} name="data" type="date" className="field" required min={hojeIso()} />
+        <input
+          id={`${id}-data`}
+          name="data"
+          type="date"
+          className="field"
+          required
+          min={hojeIso()}
+          defaultValue={
+            item.data_liberacao_proposta && item.data_liberacao_proposta >= hojeIso()
+              ? item.data_liberacao_proposta
+              : ""
+          }
+        />
       </div>
 
       {irmao && (

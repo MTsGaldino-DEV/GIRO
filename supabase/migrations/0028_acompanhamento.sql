@@ -485,8 +485,8 @@ revoke all on function public.fn_travar_lote_itens(uuid[], text[]) from anon;
 revoke all on function public.fn_travar_lote_itens(uuid[], text[]) from authenticated;
 
 -- -----------------------------------------------------------------------------
--- 2.2 Enviar a data ao QSMS: previsto (ou confirmando_supervisor, quando o
--- supervisor recusou a sugestão) -> data_proposta
+-- 2.2 Enviar a data ao QSMS: previsto (ou data_solicitada, dos itens antigos, ou
+-- confirmando_supervisor, quando o supervisor recusou a sugestão) -> data_proposta
 -- -----------------------------------------------------------------------------
 create or replace function public.fn_enviar_data_qsms(
   p_itens       uuid[],
@@ -520,7 +520,7 @@ begin
            || coalesce(' ' || nullif(btrim(p_observacao), ''), '');
 
   for v_item in
-    select * from public.fn_travar_lote_itens(p_itens, array['previsto', 'confirmando_supervisor'])
+    select * from public.fn_travar_lote_itens(p_itens, array['previsto', 'data_solicitada', 'confirmando_supervisor'])
   loop
     perform set_config('giro.observacao', v_obs, true);
 
@@ -849,7 +849,7 @@ declare
   v_proximo_venc  date;
 begin
   if not public.fn_e_operador() then
-    raise exception 'Apenas QSMS e supervisão registra o resultado do exame.'
+    raise exception 'Apenas a operação registra o resultado do exame.'
       using errcode = 'insufficient_privilege';
   end if;
 
@@ -953,7 +953,7 @@ declare
   v_rotulo   text;
 begin
   if not public.fn_e_operador() then
-    raise exception 'Apenas QSMS e supervisão registra o desfecho do exame.' using errcode = 'insufficient_privilege';
+    raise exception 'Apenas a operação registra o desfecho do exame.' using errcode = 'insufficient_privilege';
   end if;
 
   -- 0021: "fez e apto" só com o ASO anexado, por Registrar resultado.
@@ -1105,7 +1105,7 @@ declare
   v_concluiu      boolean := false;
 begin
   if not public.fn_e_operador() then
-    raise exception 'Apenas QSMS e supervisão confere ASO.' using errcode = 'insufficient_privilege';
+    raise exception 'Apenas a operação confere ASO.' using errcode = 'insufficient_privilege';
   end if;
 
   if p_resultado not in ('apto','apto_com_restricao','inapto') then
@@ -1217,8 +1217,8 @@ begin
 
     -- Sem conclusão, só reposiciona o vencimento do item aberto, como
     -- fn_registrar_aso_retroativo, e só quando o ASO é mais novo que o último
-    -- apto. Exame inapto não renova nada.
-    if not v_concluiu and v_mais_nova then
+    -- apto e o evento reaproveitado é apto. Exame inapto não renova nada.
+    if not v_concluiu and v_mais_nova and v_res_evento in ('apto', 'apto_com_restricao') then
       update public.itens_pendencia
          set data_vencimento = (p_data_documento + (v_periodicidade || ' months')::interval)::date
        where colaborador_id = v_arq.colaborador_id
@@ -1420,11 +1420,26 @@ grant select on public.vw_pendencias_geset to authenticated;
 -- `asos` (0022) continua como está de propósito: é uma proteção, e o app não
 -- faz UPDATE nesse bucket.
 -- -----------------------------------------------------------------------------
+-- Cadastrar e editar supervisores abre ao operador; EXCLUIR continua só do admin
+-- (spec §5: perfis, supervisores e catálogo de tipos são administrativos). A
+-- leitura segue na política supervisores_leitura (0004).
 drop policy if exists supervisores_escrita_qsms on public.supervisores;
-create policy supervisores_escrita_qsms on public.supervisores
-  for all to authenticated
+drop policy if exists supervisores_insert_operador on public.supervisores;
+drop policy if exists supervisores_update_operador on public.supervisores;
+drop policy if exists supervisores_delete_admin on public.supervisores;
+
+create policy supervisores_insert_operador on public.supervisores
+  for insert to authenticated
+  with check (public.fn_e_operador());
+
+create policy supervisores_update_operador on public.supervisores
+  for update to authenticated
   using (public.fn_e_operador())
   with check (public.fn_e_operador());
+
+create policy supervisores_delete_admin on public.supervisores
+  for delete to authenticated
+  using (coalesce(public.fn_papel() = 'admin', false));
 
 -- Cópia da definição vigente (conferida com pg_get_functiondef). Muda só a guarda.
 create or replace function public.fn_vincular_apelido_supervisor(p_texto text, p_supervisor_id uuid)

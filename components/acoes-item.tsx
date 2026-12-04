@@ -1,6 +1,5 @@
 import { Aviso } from "@/components/aviso";
 import { FormularioConcluir } from "@/components/formulario-concluir";
-import { FormularioCemig } from "@/components/formulario-cemig";
 import { FormularioEncerrarInapto, FormularioCancelar } from "@/components/formularios-item";
 import { FormularioResultado } from "@/components/radar/formulario-resultado";
 import {
@@ -180,8 +179,6 @@ export function AcoesItem({
           </Cartao>
         </>
       )}
-
-      <FormularioCemig itemId={item.item_id} atual={item.comunicado_cemig_em} />
 
       {item.etapa !== "inapto_em_tratativa" && <FormularioCancelar itemId={item.item_id} />}
     </ProvedorEmailPronto>

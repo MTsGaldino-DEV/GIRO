@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { criarClienteAdmin } from "@/lib/supabase/admin";
-import { exigirOperador } from "@/lib/perfil";
+import { exigirAdmin, exigirOperador } from "@/lib/perfil";
 
 export type Acao = { ok: true; mensagem: string } | { ok: false; erro: string };
 
@@ -57,14 +57,15 @@ export async function cadastrarSupervisor(
 // ---------------------------------------------------------------------------
 
 /**
- * Exclui um supervisor (qualquer operador, como a política da tabela).
+ * Exclui um supervisor. Só o admin (spec §5: supervisores são cadastro administrativo,
+ * e a política de DELETE da tabela também exige admin).
  *
  * A equipe dele volta para "Sem supervisor"; os apelidos da NEO e os registros de
  * e-mail enviados saem em cascata. Se houver login de supervisor ligado a ele, a
  * exclusão é recusada: o acesso sai primeiro em Gestão de usuários.
  */
 export async function excluirSupervisor(_anterior: Acao | null, formData: FormData): Promise<Acao> {
-  await exigirOperador();
+  await exigirAdmin();
 
   const analise = z.object({ id: z.string().uuid() }).safeParse({ id: formData.get("id") });
   if (!analise.success) return { ok: false, erro: "Dados inválidos." };

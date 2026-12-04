@@ -640,6 +640,27 @@ async function main() {
       else erro("usuário sem perfil NÃO escreve em supervisores", motivo);
     });
 
+    // Spec §5: excluir supervisor é administrativo. O operador cadastra e edita
+    // (teste acima), mas o DELETE na tabela fica só com o admin.
+    await sessao(c.uidA, async () => {
+      const motivo = await barrada(`delete from supervisores where id = $1`, [c.supB]);
+      if (!motivo) ok("supervisor A NÃO exclui de supervisores (só admin)");
+      else erro("supervisor A NÃO exclui de supervisores (só admin)", motivo);
+    });
+
+    await sessao(c.uidQsms, async () => {
+      const motivo = await barrada(`delete from supervisores where id = $1`, [c.supB]);
+      if (!motivo) ok("qsms NÃO exclui de supervisores (só admin)");
+      else erro("qsms NÃO exclui de supervisores (só admin)", motivo);
+    });
+
+    await sessao(c.uidAdmin, async () => {
+      await client.query(`insert into supervisores (nome, email) values ('Descartável', $1)`, [EMAILS[5]]);
+      const falha = await alterouLinha(`delete from supervisores where email = $1`, [EMAILS[5]]);
+      if (!falha) ok("admin exclui de supervisores");
+      else erro("admin exclui de supervisores", falha);
+    });
+
     await sessao(c.uidA, async () => {
       const motivo = await barrada(
         `update tipos_requisito set periodicidade_meses = periodicidade_meses where id = $1`,

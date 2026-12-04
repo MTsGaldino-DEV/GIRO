@@ -570,6 +570,17 @@ async function main() {
       confere(n === 1, "segunda chamada recusada: uma só linha previsto→data_proposta no histórico", `n = ${n}`);
     });
 
+    // 9b. item antigo em data_solicitada: "Enviar data ao QSMS" é a ação principal
+    // dele (lib/acoes-etapa.ts), então a função tem de aceitar a etapa.
+    const cSol = await colab(999530);
+    const asoSol = await item(cSol, aso, "data_solicitada");
+    await sessao(uidSup, async () => {
+      const e = await tentar(`select public.fn_enviar_data_qsms($1::uuid[], $2::date)`, [[asoSol], dt.d5]);
+      const x = await estado(asoSol);
+      confere(!e && x.etapa === "data_proposta" && x.liberacao === dt.d5,
+        "data_solicitada aceita Enviar data ao QSMS: vai para data_proposta com a data", e?.mensagem ?? JSON.stringify(x));
+    });
+
     await sessao(uidSup, async () => {
       // 10. anotação não zera etapa_desde
       const antes = await estado(asoH);
@@ -917,6 +928,25 @@ async function main() {
         "conferência de ASO antigo não conclui: o vencimento do item aberto não é reposicionado", JSON.stringify(venc));
     });
 
+    // Evento reaproveitado inapto (mesma data_documento, sem arquivo) e conferência
+    // com resultado apto: não conclui e não pode reposicionar o vencimento.
+    const cV = await colab(999531);
+    const asoV = await item(cV, aso, "agendado");
+    await client.query(
+      `insert into eventos_requisito (colaborador_id, tipo_requisito_id, data_documento, resultado)
+       values ($1, $2, public.hoje() - 5, 'inapto')`, [cV, aso.id]
+    );
+    const arqV = await arquivo(cV, "hash-acomp-v");
+    await sessao(uidSup, async () => {
+      const { rows: [d5] } = await client.query(`select (public.hoje() - 5)::text as d`);
+      await conferir(arqV, d5.d);
+      const { rows: [v] } = await client.query(
+        `select etapa, (data_vencimento = public.hoje() + 30) as intacto from itens_pendencia where id = $1`, [asoV]
+      );
+      confere(v.intacto === true,
+        "conferência com evento reaproveitado inapto: o vencimento do item aberto não é reposicionado", JSON.stringify(v));
+    });
+
     // colaborador sem item aberto
     const cJ = await colab(999510);
     const arqJ = await arquivo(cJ, "hash-acomp-j");
@@ -1110,14 +1140,22 @@ async function main() {
       const r2 = await upsert();
       confere(r1.rowCount === 1 && r2.rowCount === 1 && r1.rows[0].id === r2.rows[0].id,
         "supervisor sem vínculo faz o upsert de supervisores (cadastro da Gestão)", JSON.stringify([r1.rows, r2.rows]));
+      // Excluir é administrativo (spec §5): o operador não consegue, o admin sim.
       const del = await client.query(`delete from supervisores where id = $1`, [r1.rows[0].id]);
-      confere(del.rowCount === 1, "supervisor sem vínculo exclui supervisor", `rowCount = ${del.rowCount}`);
+      confere(del.rowCount === 0, "supervisor sem vínculo NÃO exclui supervisor (só admin)", `rowCount = ${del.rowCount}`);
 
       const { rows: [s1] } = await client.query(
         `insert into supervisores (nome, email) values ('Supervisor Apelido', 'acomp-apelido@exemplo.invalido') returning id`
       );
       const vinculo = await tentar(`select public.fn_vincular_apelido_supervisor('Acomp Apelido Teste', $1)`, [s1.id]);
       confere(!vinculo, "supervisor sem vínculo vincula nome da NEO (fn_vincular_apelido_supervisor)", vinculo?.mensagem);
+    });
+    await sessao(uidAdmin, async () => {
+      const { rows: [novo] } = await client.query(
+        `insert into supervisores (nome, email) values ('Supervisor Descartável', 'acomp-descarte@exemplo.invalido') returning id`
+      );
+      const del = await client.query(`delete from supervisores where id = $1`, [novo.id]);
+      confere(del.rowCount === 1, "admin exclui supervisor", `rowCount = ${del.rowCount}`);
     });
     await sessao(uidSemPerfil, async () => {
       const ins = await tentar(

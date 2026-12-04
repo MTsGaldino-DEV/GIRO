@@ -29,7 +29,7 @@ export default async function PaginaSupervisores({
 }: {
   searchParams: Promise<{ busca?: string; cargo?: string; equipe?: string }>;
 }) {
-  await exigirOperador();
+  const perfil = await exigirOperador();
   const { busca, cargo, equipe } = await searchParams;
 
   const supabase = await criarClienteServidor();
@@ -135,12 +135,14 @@ export default async function PaginaSupervisores({
                     </span>
                     <span className="etiqueta etiqueta--neutra tabular">{porSupervisor.get(s.id) ?? 0}</span>
                   </Link>
-                  <BotaoExcluir
-                    acao={excluirSupervisor}
-                    id={s.id}
-                    nome={s.nome}
-                    confirmacao={`Excluir o supervisor ${s.nome}? As ${porSupervisor.get(s.id) ?? 0} pessoas da equipe dele ficam sem supervisor.`}
-                  />
+                  {perfil.papel === "admin" && (
+                    <BotaoExcluir
+                      acao={excluirSupervisor}
+                      id={s.id}
+                      nome={s.nome}
+                      confirmacao={`Excluir o supervisor ${s.nome}? As ${porSupervisor.get(s.id) ?? 0} pessoas da equipe dele ficam sem supervisor.`}
+                    />
+                  )}
                 </li>
               ))}
               <li className="mt-1 pt-1 border-t border-line">

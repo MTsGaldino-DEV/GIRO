@@ -40,6 +40,8 @@ if (!url) {
 }
 
 const client = new pg.Client({ connectionString: url, ssl: { rejectUnauthorized: false } });
+// Mostra os RAISE NOTICE das migrations (ex.: contagem da conversão da 0028).
+client.on("notice", (n) => console.log(`\n  ${n.message}`));
 
 async function main() {
   await client.connect();
