@@ -75,6 +75,7 @@ const ITEM_CONFERENCIA_ASO: ItemNav = {
   Icone: IconeBase,
 };
 const ITEM_TRATAMENTO:ItemNav = { href: "/admin/tratamento", rotulo: "Tratamento", Icone: IconeChave };
+const ITEM_CONFIGURACOES: ItemNav = { href: "/admin/configuracoes", rotulo: "Configurações", Icone: IconeChave };
 
 /**
  * Menu por papel (spec de 13/11, seção 5).
@@ -118,7 +119,7 @@ function secoesDoPapel(papel: Perfil["papel"]): SecaoNav[] {
       id: "administracao",
       rotulo: "Administração",
       Icone: IconeUsuarios,
-      itens: [ITEM_USUARIOS, ITEM_TRATAMENTO],
+      itens: [ITEM_USUARIOS, ITEM_TRATAMENTO, ITEM_CONFIGURACOES],
     });
   }
 
