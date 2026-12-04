@@ -18,6 +18,7 @@
     "teste:abas": "node --experimental-strip-types scripts/teste-abas-etapa.mjs",
     "teste:conferencia-aso": "node --experimental-strip-types scripts/teste-conferencia-aso.mjs",
     "teste:email-qsms": "node --experimental-strip-types scripts/teste-email-qsms.mjs",
+    "teste:acompanhamento-ui": "node --experimental-strip-types scripts/teste-acompanhamento-ui.mjs",
     "teste:sidebar": "node --experimental-strip-types scripts/teste-sidebar.mjs",
     "teste:geset-ui": "node --experimental-strip-types scripts/teste-consulta-geset.mjs",
     "teste:tratamento": "node --experimental-strip-types scripts/teste-tratamento.mjs",

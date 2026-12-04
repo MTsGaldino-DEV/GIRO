@@ -20,9 +20,15 @@ import type { Desfecho, ItemAberto } from "@/lib/tipos";
  *
  * Os campos do ASO só existem no DOM com "fez e apto". Nos outros desfechos
  * o banco ignoraria o documento em silêncio, então nem se oferece o envio.
+ *
+ * Nas tratativas de inapto (`inapto_em_tratativa` e `tratativa_com_qsms`) só
+ * "fez e apto" vale: é o novo ASO apto que fecha o item. Os outros desfechos
+ * não aparecem e o servidor também os recusa.
  */
 
 const DESFECHOS: Desfecho[] = ["fez_apto", "fez_inapto", "faltou", "incompleto", "retorno_necessario"];
+const SO_FEZ_APTO: Desfecho[] = ["fez_apto"];
+const ETAPAS_SO_FEZ_APTO = ["inapto_em_tratativa", "tratativa_com_qsms"];
 
 // Os mesmos limites de `enviarDocumentoAso` (lib/storage.ts) e do bucket.
 const TIPOS_ACEITOS = ["application/pdf", "image/jpeg", "image/png"];
@@ -39,7 +45,9 @@ export function FormularioResultado({
   aoConcluir?: AoConcluir;
 }) {
   const [estado, acao, pendente] = useActionState<Acao | null, FormData>(registrarResultado, null);
-  const [escolhido, setEscolhido] = useState<Desfecho | null>(null);
+  const soFezApto = ETAPAS_SO_FEZ_APTO.includes(item.etapa);
+  // Com uma opção só, ela já vem marcada: não há o que decidir.
+  const [escolhido, setEscolhido] = useState<Desfecho | null>(soFezApto ? "fez_apto" : null);
   useAvisarConclusao(estado, aoConcluir);
   const id = useId();
 
@@ -80,7 +88,7 @@ export function FormularioResultado({
 
       <fieldset className="border-0 p-0 m-0 grid gap-1">
         <legend className="label mb-1">O que aconteceu na clínica</legend>
-        {DESFECHOS.map((d) => (
+        {(soFezApto ? SO_FEZ_APTO : DESFECHOS).map((d) => (
           <label key={d} className="flex items-start gap-2.5 text-label min-h-[42px] py-1.5 cursor-pointer">
             <input
               type="radio"

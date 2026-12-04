@@ -1,10 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
-import { criarClienteNavegador } from "@/lib/supabase/browser";
 import { acoesDaEtapa, type AcaoLinha, type IdAcao } from "@/lib/acoes-etapa";
-import { formatarData, ehVezDe } from "@/lib/dominio";
+import { ehVezDe } from "@/lib/dominio";
 import { usePerfilColaborador } from "@/components/perfil/contexto";
 import { IconeFechar, IconeReticencias } from "@/components/icones";
 import {
@@ -23,21 +22,25 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FormularioAgendar } from "@/components/formulario-agendar";
 import { FormularioConcluir } from "@/components/formulario-concluir";
-import { FormularioDevolver } from "@/components/formulario-devolver";
 import {
   FormularioCancelar,
-  FormularioDataSupervisor,
   FormularioEncerrarInapto,
-  FormularioInformarDados,
-  FormularioSolicitarData,
   type AoConcluir,
 } from "@/components/formularios-item";
 import { FormularioResultado } from "@/components/radar/formulario-resultado";
-import { FormularioLiberacao } from "@/components/formulario-liberacao";
+import {
+  FormularioAndamento,
+  FormularioEnviarData,
+  FormularioEnviarTratativa,
+  FormularioReenviarEmail,
+  FormularioRespostaQsms,
+  FormularioRespostaSupervisor,
+  FormularioTratativaDevolvida,
+  ProvedorEmailPronto,
+} from "@/components/radar/formularios-acompanhamento";
 import { FormularioComparecimento } from "@/components/formulario-comparecimento";
-import type { Clinica, ItemAberto, Papel } from "@/lib/tipos";
+import type { ItemAberto } from "@/lib/tipos";
 
 /** Ações que abrem janela. Perfil e histórico abrem o painel do colaborador. */
 type AcaoComJanela = Exclude<IdAcao, "perfil" | "historico">;
@@ -51,8 +54,9 @@ type AcaoComJanela = Exclude<IdAcao, "perfil" | "historico">;
  * fecha e `aoConcluir` recarrega a lista com a mensagem do servidor.
  *
  * Quem pode fazer o quê continua no banco (admin, QSMS e supervisor operam a
- * UEN inteira). O papel aqui só escolhe qual formulário de "Informar data"
- * abrir: o supervisor informa a própria data; o QSMS lança em nome dele.
+ * UEN inteira). Os formulários do acompanhamento com o QSMS
+ * (components/radar/formularios-acompanhamento.tsx) devolvem o e-mail pronto;
+ * a janela fica aberta com ele e só atualiza a lista ao fechar.
  */
 export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir: AoConcluir }) {
   const { abrir: abrirPerfil, papel } = usePerfilColaborador();
@@ -69,14 +73,33 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
   const doMenu = secundarias.filter((a) => a.id !== "cancelar");
   const cancelar = secundarias.find((a) => a.id === "cancelar");
 
+  // Um registro que abriu o e-mail já mudou o item no servidor, mas a lista só é
+  // atualizada quando a janela fecha (a linha pode sair da aba e levar o e-mail junto).
+  const aguardandoAtualizar = useRef<string | null>(null);
+
   // Estável: os formulários avisam a conclusão num efeito que depende dela.
   const concluir = useCallback(
     (mensagem: string) => {
+      aguardandoAtualizar.current = null;
       setAberta(null);
       aoConcluir(mensagem);
     },
     [aoConcluir]
   );
+
+  const emailAberto = useCallback((mensagem: string) => {
+    aguardandoAtualizar.current = mensagem;
+  }, []);
+
+  function aoMudarJanela(estado: boolean) {
+    if (estado) return;
+    setAberta(null);
+    const pendente = aguardandoAtualizar.current;
+    if (pendente !== null) {
+      aguardandoAtualizar.current = null;
+      aoConcluir(pendente);
+    }
+  }
 
   function escolher(acao: AcaoLinha, peloMenu: boolean) {
     if (acao.id === "perfil") abrirPerfil(item.colaborador_id);
@@ -145,7 +168,7 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={aberta !== null} onOpenChange={(estado) => !estado && setAberta(null)}>
+      <Dialog open={aberta !== null} onOpenChange={aoMudarJanela}>
         {aberta && (
           <DialogContent
             lado="centro"
@@ -168,7 +191,9 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
               </div>
             </DialogHeader>
             <DialogBody>
-              <ConteudoAcao acao={aberta} item={item} papel={papel} aoConcluir={concluir} />
+              <ProvedorEmailPronto aoMostrar={emailAberto} aoFechar={concluir}>
+                <ConteudoAcao acao={aberta} item={item} aoConcluir={concluir} />
+              </ProvedorEmailPronto>
             </DialogBody>
           </DialogContent>
         )}
@@ -185,46 +210,24 @@ function Contexto({ children }: { children: React.ReactNode }) {
 function ConteudoAcao({
   acao,
   item,
-  papel,
   aoConcluir,
 }: {
   acao: AcaoComJanela;
   item: ItemAberto;
-  papel: Papel;
   aoConcluir: AoConcluir;
 }) {
   switch (acao) {
-    case "solicitar_data":
-      return (
-        <>
-          <Contexto>Registra que o pedido saiu. O item passa para a supervisão informar a data.</Contexto>
-          <FormularioSolicitarData item={item} aoConcluir={aoConcluir} />
-        </>
-      );
+    case "enviar_data_qsms":
+      return <FormularioEnviarData item={item} aoConcluir={aoConcluir} />;
 
-    case "informar_data":
-      return papel === "supervisor" ? (
-        <>
-          <Contexto>Dia em que o colaborador pode sair da equipe para o exame.</Contexto>
-          <FormularioLiberacao item={item} aoConcluir={aoConcluir} />
-        </>
-      ) : (
-        <>
-          <Contexto>Lance a data que a supervisão informou, em nome dela.</Contexto>
-          <FormularioDataSupervisor item={item} aoConcluir={aoConcluir} />
-        </>
-      );
+    case "registrar_resposta_qsms":
+      return <FormularioRespostaQsms item={item} aoConcluir={aoConcluir} />;
 
-    case "agendar":
-      return (
-        <>
-          <Contexto>
-            Liberado para <strong className="font-medium tabular">{formatarData(item.data_liberacao_proposta)}</strong>.
-            Confirme com a clínica.
-          </Contexto>
-          <AgendarComClinicas item={item} aoConcluir={aoConcluir} />
-        </>
-      );
+    case "supervisor_respondeu":
+      return <FormularioRespostaSupervisor item={item} aoConcluir={aoConcluir} />;
+
+    case "reenviar_email_qsms":
+      return <FormularioReenviarEmail item={item} aoConcluir={aoConcluir} />;
 
     case "registrar_resultado":
       return <FormularioResultado item={item} aoConcluir={aoConcluir} />;
@@ -237,27 +240,17 @@ function ConteudoAcao({
         </>
       );
 
+    case "registrar_andamento":
+      return <FormularioAndamento item={item} aoConcluir={aoConcluir} />;
+
+    case "enviar_tratativa_qsms":
+      return <FormularioEnviarTratativa item={item} aoConcluir={aoConcluir} />;
+
+    case "tratativa_devolvida":
+      return <FormularioTratativaDevolvida item={item} aoConcluir={aoConcluir} />;
+
     case "encerrar_inapto":
       return <FormularioEncerrarInapto item={item} aoConcluir={aoConcluir} embutido />;
-
-    case "devolver":
-      return (
-        <>
-          <Contexto>A data proposta não serve para a clínica. O item volta à supervisão.</Contexto>
-          <FormularioDevolver itemId={item.item_id} aoConcluir={aoConcluir} embutido />
-        </>
-      );
-
-    case "informar_dados":
-      return (
-        <>
-          <Contexto>
-            Exame em {formatarData(item.data_agendada)}. Marque quando clínica, horário e
-            orientações{item.exige_jejum ? " (inclusive o jejum)" : ""} forem passados à supervisão.
-          </Contexto>
-          <FormularioInformarDados item={item} aoConcluir={aoConcluir} />
-        </>
-      );
 
     case "registrar_falta":
       return <FormularioComparecimento itemId={item.item_id} aoConcluir={aoConcluir} />;
@@ -270,43 +263,4 @@ function ConteudoAcao({
         </>
       );
   }
-}
-
-/**
- * O Radar não carrega clínicas; só quem vai agendar precisa delas. O
- * formulário espera a lista: o seletor é não controlado, e opções que chegam
- * depois não pegariam a clínica já gravada no item.
- */
-function AgendarComClinicas({ item, aoConcluir }: { item: ItemAberto; aoConcluir: AoConcluir }) {
-  const [clinicas, setClinicas] = useState<Clinica[] | null>(null);
-
-  useEffect(() => {
-    let ativo = true;
-    async function carregar() {
-      try {
-        const { data } = await criarClienteNavegador()
-          .from("clinicas")
-          .select("*")
-          .eq("ativo", true)
-          .order("nome");
-        if (ativo) setClinicas((data ?? []) as Clinica[]);
-      } catch {
-        // Sem a lista, o campo livre de clínica continua servindo.
-        if (ativo) setClinicas([]);
-      }
-    }
-    void carregar();
-    return () => {
-      ativo = false;
-    };
-  }, []);
-
-  if (clinicas === null) {
-    return (
-      <p role="status" className="text-label text-ink-faint m-0">
-        Carregando clínicas…
-      </p>
-    );
-  }
-  return <FormularioAgendar item={item} clinicas={clinicas} aoConcluir={aoConcluir} />;
 }

@@ -4,10 +4,21 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirOperador } from "@/lib/perfil";
-import { hojeIso } from "@/lib/dominio";
+import { formatarData, hojeIso } from "@/lib/dominio";
 import { BUCKET_ASOS, enviarDocumentoAso } from "@/lib/storage";
+import { buscarDestinoQsms } from "@/lib/configuracoes";
+import { irmaoDoEnvio, ITENS_NO_ENVIO, type ItemEnvio } from "@/lib/acompanhamento";
+import {
+  emailDataQsms,
+  emailTratativaQsms,
+  prepararEmail,
+  type DadosColaboradorEmail,
+  type EmailPronto,
+  type Mensagem,
+} from "@/lib/email-qsms";
 
-export type Acao = { ok: true; mensagem: string } | { ok: false; erro: string };
+/** `email` vem nas ações que terminam com uma mensagem ao QSMS para o operador enviar. */
+export type Acao = { ok: true; mensagem: string; email?: EmailPronto } | { ok: false; erro: string };
 
 export type ResultadoGeracao =
   | { ok: true; criados: number; sem_registro: number; a_vencer: number }
@@ -454,9 +465,9 @@ const MENSAGEM_DESFECHO: Record<string, string> = {
   fez_apto: "Resultado registrado. O ASO foi anexado e o próximo ciclo foi aberto.",
   fez_inapto:
     "Desfecho registrado. O processo está travado em tratativa de inapto e o colaborador permanece bloqueado.",
-  faltou: "Desfecho registrado. O ciclo voltou ao supervisor para propor nova data.",
-  incompleto: "Desfecho registrado. O ciclo voltou ao supervisor para propor nova data.",
-  retorno_necessario: "Desfecho registrado. O ciclo voltou ao supervisor para marcar o retorno.",
+  faltou: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
+  incompleto: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
+  retorno_necessario: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
 };
 
 /**
@@ -473,9 +484,13 @@ const MENSAGEM_DESFECHO: Record<string, string> = {
  */
 /**
  * O resultado sai do agendado (sem o antigo passo "Enviar à clínica", que saiu da
- * tela em 18/11/2026) ou de `enviado_clinica` (itens antigos).
+ * tela em 18/11/2026), de `enviado_clinica` (itens antigos) ou das tratativas de
+ * inapto, onde só "fez e apto" vale (novo ASO apto, fn_registrar_resultado na 0028).
  */
-const ETAPAS_DO_RESULTADO = ["agendado", "enviado_clinica"];
+const ETAPAS_DO_RESULTADO = ["agendado", "enviado_clinica", "inapto_em_tratativa", "tratativa_com_qsms"];
+
+/** Nas tratativas de inapto os outros desfechos não valem. */
+const ETAPAS_SO_FEZ_APTO = ["inapto_em_tratativa", "tratativa_com_qsms"];
 
 async function removerSeNaoUsado(
   supabase: Awaited<ReturnType<typeof criarClienteServidor>>,
@@ -552,6 +567,12 @@ export async function registrarResultado(_anterior: Acao | null, formData: FormD
     return {
       ok: false,
       erro: "Este item já não está aguardando o resultado da clínica. Atualize a lista.",
+    };
+  }
+  if (ETAPAS_SO_FEZ_APTO.includes(item.etapa) && !fezApto) {
+    return {
+      ok: false,
+      erro: "Na tratativa do inapto só vale “Fez e apto”, com o novo ASO anexado.",
     };
   }
 
@@ -667,4 +688,394 @@ export async function cancelarItem(_anterior: Acao | null, formData: FormData): 
 
   revalidarPaineis(analise.data.item_id);
   return { ok: true, mensagem: "Item cancelado." };
+}
+
+// ---------------------------------------------------------------------------
+// Acompanhamento do agendamento com o QSMS (spec 2026-12-02-acompanhamento-sem-qsms,
+// seções 6.2 e 6.3; RPCs da migration 0028).
+//
+// O GIRO só acompanha: quem fala com o QSMS é a pessoa, pelo e-mail pronto. A
+// RPC grava primeiro; o e-mail só é montado se ela passou. Quem pode o quê e
+// quais etapas valem é decidido no Postgres, aqui só se valida o formato. O
+// lote tem de 1 a 2 itens (ASO e AVP do mesmo colaborador): a RPC trava as
+// linhas e recusa o lote inteiro se um deles já mudou de etapa.
+// ---------------------------------------------------------------------------
+
+/** Texto livre que vai para o histórico e, às vezes, para o `mailto:` (limite do Outlook). */
+const TEXTO_MAX = 1000;
+
+const textoOpcional = z.string().trim().max(TEXTO_MAX, `Use até ${TEXTO_MAX} caracteres.`).optional();
+
+const dataDeEnvio = dataIso("Informe a data.").refine(
+  (d) => d >= hojeIso(),
+  "A data não pode estar no passado."
+);
+
+function primeiroErro(erro: z.ZodError): string {
+  return erro.issues[0]?.message ?? "Dados inválidos.";
+}
+
+/** O lote da ação: o item e, quando vale junto, o irmão (ASO e AVP). */
+function lote(itemId: string, irmaoId?: string): string[] {
+  return irmaoId && irmaoId !== itemId ? [itemId, irmaoId] : [itemId];
+}
+
+type Supabase = Awaited<ReturnType<typeof criarClienteServidor>>;
+
+const COLUNAS_ENVIO =
+  "item_id, colaborador_id, requisito, etapa, dias_restantes, data_liberacao_proposta, data_sugerida_qsms";
+
+/**
+ * Lê o item e o outro requisito aberto do colaborador para o formulário saber se
+ * há um irmão ASO/AVP para incluir (ou que foi enviado junto).
+ */
+export async function carregarEnvio(
+  itemId: string
+): Promise<{ item: ItemEnvio; irmao: ItemEnvio | null } | { erro: string }> {
+  await exigirOperador();
+
+  const id = z.string().uuid().safeParse(itemId);
+  if (!id.success) return { erro: "Item inválido." };
+
+  const supabase = await criarClienteServidor();
+  const { data: atual, error } = await supabase
+    .from("vw_itens_abertos")
+    .select(COLUNAS_ENVIO)
+    .eq("item_id", id.data)
+    .maybeSingle();
+  if (error) return { erro: mensagemDeErro(error.message) };
+  if (!atual) return { erro: "Item não encontrado." };
+
+  const item = atual as ItemEnvio;
+  const { data: candidatos, error: erroCandidatos } = await supabase
+    .from("vw_itens_abertos")
+    .select(COLUNAS_ENVIO)
+    .eq("colaborador_id", item.colaborador_id)
+    .in("requisito", Object.keys(ITENS_NO_ENVIO));
+  if (erroCandidatos) return { erro: mensagemDeErro(erroCandidatos.message) };
+
+  return { item, irmao: irmaoDoEnvio(item, (candidatos ?? []) as ItemEnvio[]) };
+}
+
+/**
+ * Monta o e-mail do lote com os dados da view (sem CPF). `null` se a leitura
+ * falhar: o registro já foi gravado e a tela avisa que o e-mail não saiu pronto.
+ */
+async function emailDoLote(
+  supabase: Supabase,
+  ids: string[],
+  montar: (c: DadosColaboradorEmail, exames: string[], dataEnviada: string | null) => Mensagem
+): Promise<EmailPronto | null> {
+  const { data, error } = await supabase
+    .from("vw_itens_abertos")
+    .select("nome, matricula, cargo, polo, local, requisito, data_liberacao_proposta")
+    .in("item_id", ids);
+  if (error || !data || data.length === 0) return null;
+
+  const linhas = [...data].sort((a, b) => a.requisito.localeCompare(b.requisito, "pt-BR"));
+  const primeira = linhas[0];
+  const colaborador: DadosColaboradorEmail = {
+    nome: primeira.nome,
+    matricula: primeira.matricula,
+    cargo: primeira.cargo,
+    polo: primeira.polo,
+    local: primeira.local,
+  };
+  const exames = linhas.map((l) => ITENS_NO_ENVIO[l.requisito] ?? l.requisito);
+
+  const destino = await buscarDestinoQsms(supabase);
+  return prepararEmail(destino, montar(colaborador, exames, primeira.data_liberacao_proposta));
+}
+
+const SEM_EMAIL =
+  " Não foi possível montar o e-mail: avise o QSMS por fora ou use “Reenviar e-mail ao QSMS”.";
+
+// ---------------------------------------------------------------------------
+
+const esquemaEnviarData = z.object({
+  item_id: z.string().uuid(),
+  irmao_id: z.string().uuid().optional(),
+  incluir_irmao: z.boolean(),
+  data: dataDeEnvio,
+  observacao: textoOpcional,
+});
+
+export async function enviarDataQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaEnviarData.safeParse({
+    item_id: formData.get("item_id"),
+    irmao_id: formData.get("irmao_id") || undefined,
+    incluir_irmao: formData.get("incluir_irmao") === "1",
+    data: formData.get("data"),
+    observacao: formData.get("observacao") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const { item_id, irmao_id, incluir_irmao, data, observacao } = analise.data;
+  const ids = lote(item_id, incluir_irmao ? irmao_id : undefined);
+
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_enviar_data_qsms", {
+    p_itens: ids,
+    p_data: data,
+    p_observacao: observacao || null,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(item_id);
+  if (ids.length > 1) revalidarPaineis(ids[1]);
+
+  const email = await emailDoLote(supabase, ids, (c, exames) => emailDataQsms(c, exames, data));
+  const registro = `Data ${formatarData(data)} registrada como enviada ao QSMS.`;
+  return email
+    ? { ok: true, mensagem: `${registro} O e-mail está pronto para enviar.`, email }
+    : { ok: true, mensagem: registro + SEM_EMAIL };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaRespostaQsms = z.object({
+  item_id: z.string().uuid(),
+  irmao_id: z.string().uuid().optional(),
+  resposta: z.enum(["aceitou", "sugeriu", "sem_data"], { message: "Escolha o que o QSMS respondeu." }),
+  data_sugerida: dataIso("Informe a data que o QSMS sugeriu.").optional(),
+  hora: z.string().regex(/^\d{2}:\d{2}$/, "Hora inválida.").optional(),
+  clinica_id: z.string().uuid().optional(),
+  clinica: z.string().trim().max(200, "Use até 200 caracteres na clínica.").optional(),
+  observacao: textoOpcional,
+});
+
+const MENSAGEM_RESPOSTA: Record<"aceitou" | "sem_data", string> = {
+  aceitou: "QSMS aceitou a data. Agendado.",
+  sem_data: "QSMS não tem data. Volta para combinar nova data com o supervisor.",
+};
+
+export async function registrarRespostaQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaRespostaQsms.safeParse({
+    item_id: formData.get("item_id"),
+    irmao_id: formData.get("irmao_id") || undefined,
+    resposta: formData.get("resposta"),
+    data_sugerida: formData.get("data_sugerida") || undefined,
+    hora: formData.get("hora") || undefined,
+    clinica_id: formData.get("clinica_id") || undefined,
+    clinica: formData.get("clinica") || undefined,
+    observacao: formData.get("observacao") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const d = analise.data;
+  if (d.resposta === "sugeriu") {
+    if (!d.data_sugerida) return { ok: false, erro: "Informe a data que o QSMS sugeriu." };
+    if (d.data_sugerida < hojeIso()) {
+      return { ok: false, erro: "A data sugerida não pode estar no passado." };
+    }
+  }
+
+  // Hora e clínica só valem quando o QSMS aceitou; nas outras respostas o que
+  // vier no formulário é descartado antes de chegar ao banco.
+  const aceitou = d.resposta === "aceitou";
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_registrar_resposta_qsms", {
+    p_itens: lote(d.item_id, d.irmao_id),
+    p_resposta: d.resposta,
+    p_data_sugerida: d.resposta === "sugeriu" ? (d.data_sugerida ?? null) : null,
+    p_hora: aceitou ? (d.hora ?? null) : null,
+    p_clinica_id: aceitou ? (d.clinica_id ?? null) : null,
+    p_clinica: aceitou ? (d.clinica || null) : null,
+    p_observacao: d.observacao || null,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(d.item_id);
+  if (d.irmao_id) revalidarPaineis(d.irmao_id);
+
+  if (d.resposta === "sugeriu") {
+    return {
+      ok: true,
+      mensagem: `QSMS sugeriu ${formatarData(d.data_sugerida)}. Agora confirme com o supervisor.`,
+    };
+  }
+  return { ok: true, mensagem: MENSAGEM_RESPOSTA[d.resposta] };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaRespostaSupervisor = z.object({
+  item_id: z.string().uuid(),
+  irmao_id: z.string().uuid().optional(),
+  aceitou: z.enum(["1", "0"], { message: "Diga se o supervisor aceitou a data." }),
+  nova_data: dataDeEnvio.optional(),
+  observacao: textoOpcional,
+});
+
+export async function registrarRespostaSupervisor(
+  _anterior: Acao | null,
+  formData: FormData
+): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaRespostaSupervisor.safeParse({
+    item_id: formData.get("item_id"),
+    irmao_id: formData.get("irmao_id") || undefined,
+    aceitou: formData.get("aceitou"),
+    nova_data: formData.get("nova_data") || undefined,
+    observacao: formData.get("observacao") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const { item_id, irmao_id, aceitou, nova_data, observacao } = analise.data;
+  const ids = lote(item_id, irmao_id);
+  const supabase = await criarClienteServidor();
+
+  if (aceitou === "1") {
+    const { error } = await supabase.rpc("fn_supervisor_aceitou", {
+      p_itens: ids,
+      p_observacao: observacao || null,
+    });
+    if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+    ids.forEach((id) => revalidarPaineis(id));
+    return { ok: true, mensagem: "Supervisor aceitou. Agendado na data sugerida pelo QSMS." };
+  }
+
+  // Recusou: nova data ao QSMS, com o e-mail pronto.
+  if (!nova_data) return { ok: false, erro: "Informe a nova data para enviar ao QSMS." };
+
+  const { error } = await supabase.rpc("fn_enviar_data_qsms", {
+    p_itens: ids,
+    p_data: nova_data,
+    p_observacao: observacao || null,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  ids.forEach((id) => revalidarPaineis(id));
+
+  const email = await emailDoLote(supabase, ids, (c, exames) => emailDataQsms(c, exames, nova_data));
+  const registro = `Supervisor recusou. Nova data ${formatarData(nova_data)} registrada como enviada ao QSMS.`;
+  return email
+    ? { ok: true, mensagem: `${registro} O e-mail está pronto para enviar.`, email }
+    : { ok: true, mensagem: registro + SEM_EMAIL };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaReenviar = z.object({
+  item_id: z.string().uuid(),
+  irmao_id: z.string().uuid().optional(),
+});
+
+export async function reenviarEmailQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaReenviar.safeParse({
+    item_id: formData.get("item_id"),
+    irmao_id: formData.get("irmao_id") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const ids = lote(analise.data.item_id, analise.data.irmao_id);
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_reenviar_email_qsms", { p_itens: ids });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  ids.forEach((id) => revalidarPaineis(id));
+
+  // A data é a que já está no item (o reenvio não muda nada além do histórico).
+  const email = await emailDoLote(supabase, ids, (c, exames, enviada) =>
+    emailDataQsms(c, exames, enviada ?? hojeIso())
+  );
+  return email
+    ? { ok: true, mensagem: "Reenvio anotado no histórico. O e-mail está pronto para enviar.", email }
+    : { ok: true, mensagem: "Reenvio anotado no histórico." + SEM_EMAIL };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaAndamento = z.object({
+  item_id: z.string().uuid(),
+  texto: z.string().trim().min(3, "Escreva pelo menos 3 caracteres.").max(TEXTO_MAX, `Use até ${TEXTO_MAX} caracteres.`),
+});
+
+export async function registrarAndamento(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaAndamento.safeParse({
+    item_id: formData.get("item_id"),
+    texto: formData.get("texto"),
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_anotar_item", {
+    p_item_id: analise.data.item_id,
+    p_texto: analise.data.texto,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(analise.data.item_id);
+  return { ok: true, mensagem: "Andamento registrado no histórico." };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaTratativa = z.object({
+  item_id: z.string().uuid(),
+  texto: z
+    .string()
+    .trim()
+    .min(3, "Descreva o que foi resolvido na tratativa.")
+    .max(TEXTO_MAX, `Use até ${TEXTO_MAX} caracteres.`),
+});
+
+export async function enviarTratativaQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaTratativa.safeParse({
+    item_id: formData.get("item_id"),
+    texto: formData.get("texto"),
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const { item_id, texto } = analise.data;
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_enviar_tratativa_qsms", {
+    p_item_id: item_id,
+    p_texto: texto,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(item_id);
+
+  const email = await emailDoLote(supabase, [item_id], (c) => emailTratativaQsms(c, texto));
+  return email
+    ? { ok: true, mensagem: "Tratativa registrada. O e-mail está pronto para enviar.", email }
+    : { ok: true, mensagem: "Tratativa registrada." + SEM_EMAIL };
+}
+
+const esquemaTratativaDevolvida = z.object({
+  item_id: z.string().uuid(),
+  texto: textoOpcional,
+});
+
+export async function tratativaDevolvida(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaTratativaDevolvida.safeParse({
+    item_id: formData.get("item_id"),
+    texto: formData.get("texto") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_tratativa_devolvida", {
+    p_item_id: analise.data.item_id,
+    p_texto: analise.data.texto || null,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(analise.data.item_id);
+  return { ok: true, mensagem: "O QSMS pediu mais. O item voltou para “Inapto — em tratativa”." };
 }

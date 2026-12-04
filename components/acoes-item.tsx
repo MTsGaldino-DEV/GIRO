@@ -1,17 +1,18 @@
 import { Aviso } from "@/components/aviso";
-import { FormularioAgendar } from "@/components/formulario-agendar";
 import { FormularioConcluir } from "@/components/formulario-concluir";
 import { FormularioCemig } from "@/components/formulario-cemig";
-import { FormularioDevolver } from "@/components/formulario-devolver";
-import {
-  FormularioSolicitarData,
-  FormularioDataSupervisor,
-  FormularioInformarDados,
-  FormularioEncerrarInapto,
-  FormularioCancelar,
-} from "@/components/formularios-item";
+import { FormularioEncerrarInapto, FormularioCancelar } from "@/components/formularios-item";
 import { FormularioResultado } from "@/components/radar/formulario-resultado";
-import { FormularioLiberacao } from "@/components/formulario-liberacao";
+import {
+  FormularioAndamento,
+  FormularioEnviarData,
+  FormularioEnviarTratativa,
+  FormularioReenviarEmail,
+  FormularioRespostaQsms,
+  FormularioRespostaSupervisor,
+  FormularioTratativaDevolvida,
+  ProvedorEmailPronto,
+} from "@/components/radar/formularios-acompanhamento";
 import { FormularioComparecimento } from "@/components/formulario-comparecimento";
 import { acoesDaEtapa } from "@/lib/acoes-etapa";
 import { DESFECHO_ROTULO, formatarData, formatarDataHora } from "@/lib/dominio";
@@ -45,20 +46,16 @@ function Cartao({
 
 export function AcoesItem({
   item,
-  clinicas = [],
-  papel,
 }: {
   item: ItemAberto;
+  /** Sem uso desde o acompanhamento sem QSMS (0028); mantidos para os chamadores atuais. */
   clinicas?: Clinica[];
-  /**
-   * Só escolhe o formulário de "Informar data", como no Radar: o supervisor
-   * informa a própria data; QSMS e admin lançam em nome dele. Quem pode o quê
-   * continua decidido no banco.
-   */
   papel?: Papel;
 }) {
   return (
-    <>
+    // O provedor guarda o e-mail pronto fora dos formulários: depois do registro a
+    // etapa muda, a página revalida e o formulário da etapa antiga some.
+    <ProvedorEmailPronto>
       {item.limite_marcacao_estourado && item.etapa !== "aguardando_documento" && (
         <Aviso tom="forte" titulo="Prazo de marcação vencido">
           O limite para marcar era {formatarData(item.data_limite_marcar)} — sete
@@ -69,78 +66,43 @@ export function AcoesItem({
 
       {item.etapa === "previsto" && (
         <Cartao
-          titulo="Solicitar data ao supervisor"
-          descricao={
-            <>
-              Passo 1 do fluxo: pedir a {item.supervisor_nome ?? "a supervisão"} a
-              data em que o colaborador pode sair da equipe. O envio da mensagem
-              com um clique é da Fase 2 — aqui se registra que o pedido saiu.
-            </>
-          }
+          titulo="Enviar data ao QSMS"
+          descricao="Combine o dia com o supervisor e registre aqui a data enviada. O e-mail ao QSMS abre pronto."
         >
-          <FormularioSolicitarData item={item} />
+          <FormularioEnviarData item={item} />
         </Cartao>
       )}
-
-      {item.etapa === "data_solicitada" &&
-        (papel === "supervisor" ? (
-          <Cartao
-            titulo="Quando pode liberar?"
-            descricao="Escolha um dia em que o colaborador pode sair da equipe para o exame. O QSMS agenda com a clínica a partir daí."
-          >
-            <FormularioLiberacao item={item} />
-          </Cartao>
-        ) : (
-          <Cartao
-            titulo="Registrar a data proposta"
-            descricao={
-              <>
-                O item está com {item.supervisor_nome ?? "a supervisão"}. Se a
-                data chegou por fora do GIRO, lance aqui em nome dela.
-              </>
-            }
-          >
-            <FormularioDataSupervisor item={item} />
-          </Cartao>
-        ))}
 
       {item.etapa === "data_proposta" && (
         <>
           <Cartao
-            titulo="Checar a clínica e agendar"
+            titulo="Registrar resposta do QSMS"
             descricao={
               <>
-                A supervisão liberou o colaborador para{" "}
-                <strong className="font-medium tabular">
-                  {formatarData(item.data_liberacao_proposta)}
-                </strong>
-                . Se a clínica tiver vaga, agende; se não, devolva para outra data.
+                Data enviada ao QSMS:{" "}
+                <strong className="font-medium tabular">{formatarData(item.data_liberacao_proposta)}</strong>.
               </>
             }
           >
-            <FormularioAgendar item={item} clinicas={clinicas} />
+            <FormularioRespostaQsms item={item} />
           </Cartao>
-          <FormularioDevolver itemId={item.item_id} />
+          <Cartao titulo="Reenviar e-mail ao QSMS">
+            <FormularioReenviarEmail item={item} />
+          </Cartao>
         </>
+      )}
+
+      {item.etapa === "confirmando_supervisor" && (
+        <Cartao
+          titulo="Registrar resposta do supervisor"
+          descricao="O QSMS sugeriu outra data. Confirme com o supervisor por fora do GIRO e registre a resposta."
+        >
+          <FormularioRespostaSupervisor item={item} />
+        </Cartao>
       )}
 
       {item.etapa === "agendado" && (
         <>
-          {!item.dados_informados_em && (
-            <Cartao
-              titulo="Informar os dados ao supervisor"
-              descricao={
-                <>
-                  Exame marcado para {formatarData(item.data_agendada)}. Passe
-                  clínica, horário e orientações
-                  {item.exige_jejum ? " (inclusive o jejum)" : ""} à supervisão e
-                  marque aqui — sem isso o item fica agendado sem ninguém saber.
-                </>
-              }
-            >
-              <FormularioInformarDados item={item} />
-            </Cartao>
-          )}
           {/* Sem o passo "Enviar à clínica" (18/11/2026): depois do exame, o
               resultado é registrado direto daqui; o servidor grava o envio junto. */}
           <Cartao
@@ -189,17 +151,39 @@ export function AcoesItem({
           <Aviso tom="forte" titulo="Processo travado — colaborador inapto">
             {item.desfecho ? `${DESFECHO_ROTULO[item.desfecho]}. ` : ""}
             O ciclo não foi cumprido: a validade não foi atualizada e nenhum
-            processo novo é aberto. O colaborador permanece bloqueado. A saída é
-            resolução explícita — tornar apto por novo exame, ou dispensar. O
-            procedimento formal ainda não foi definido com o QSMS.
+            processo novo é aberto. O colaborador permanece bloqueado até um
+            novo ASO apto ou uma resolução explícita.
           </Aviso>
+          <Cartao titulo="Enviar ao QSMS" descricao="Conte o que foi resolvido. O e-mail ao QSMS abre pronto.">
+            <FormularioEnviarTratativa item={item} />
+          </Cartao>
+          <Cartao titulo="Registrar andamento">
+            <FormularioAndamento item={item} />
+          </Cartao>
+          <Cartao titulo="Registrar resultado apto" descricao="Novo ASO apto, anexado: conclui o item.">
+            <FormularioResultado item={item} />
+          </Cartao>
           <FormularioEncerrarInapto item={item} />
+        </>
+      )}
+
+      {item.etapa === "tratativa_com_qsms" && (
+        <>
+          <Cartao titulo="QSMS pediu mais" descricao="O QSMS devolveu a tratativa para o item voltar a “Inapto — em tratativa”.">
+            <FormularioTratativaDevolvida item={item} />
+          </Cartao>
+          <Cartao titulo="Registrar andamento">
+            <FormularioAndamento item={item} />
+          </Cartao>
+          <Cartao titulo="Registrar resultado apto" descricao="Novo ASO apto, anexado: conclui o item.">
+            <FormularioResultado item={item} />
+          </Cartao>
         </>
       )}
 
       <FormularioCemig itemId={item.item_id} atual={item.comunicado_cemig_em} />
 
       {item.etapa !== "inapto_em_tratativa" && <FormularioCancelar itemId={item.item_id} />}
-    </>
+    </ProvedorEmailPronto>
   );
 }
