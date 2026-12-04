@@ -39,6 +39,8 @@ export function rotuloMotivo(motivo: string | null | undefined): string {
       return "Não foi possível ler a data no arquivo.";
     case "datas_divergentes":
       return "O arquivo tem datas diferentes e a automação não soube qual vale.";
+    case "data_sugerida_modelo":
+      return "Data sugerida pelo leitor local (manuscrita): confira no arquivo antes de confirmar.";
     case "ocr_falhou":
       return "A leitura automática do arquivo falhou.";
     case "arquivo_acima_8mb":

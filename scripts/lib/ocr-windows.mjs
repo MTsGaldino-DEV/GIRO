@@ -11,11 +11,12 @@ import { fileURLToPath } from "node:url";
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "ocr-windows.ps1");
 
-function rodarPowerShell(lista, saida) {
+function rodarPowerShell(lista, saida, pastaPng) {
+  const extra = pastaPng ? ["-PastaPng", pastaPng] : [];
   return new Promise((resolve, reject) => {
     const proc = spawn(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Lista", lista, "-Saida", saida],
+      ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT, "-Lista", lista, "-Saida", saida, ...extra],
       { windowsHide: true }
     );
     let erro = "";
@@ -26,10 +27,12 @@ function rodarPowerShell(lista, saida) {
 }
 
 /**
- * Lê o texto de cada arquivo (PDF, JPG ou PNG). Devolve Map(caminho -> { texto, erro }).
+ * Lê o texto de cada arquivo (PDF, JPG ou PNG). Devolve Map(caminho -> { texto, erro, pngs }).
  * `paralelo` processos PowerShell dividem a lista (cada um carrega o motor de OCR uma vez).
+ * Com `pastaPng`, cada página também vira PNG (já girada) dentro dela, e `pngs`
+ * traz os caminhos; quem chama apaga a pasta depois de usar.
  */
-export async function lerOcr(arquivos, { paralelo = 3, aoProgredir } = {}) {
+export async function lerOcr(arquivos, { paralelo = 3, aoProgredir, pastaPng } = {}) {
   const resultado = new Map();
   if (arquivos.length === 0) return resultado;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "giro-ocr-"));
@@ -47,13 +50,18 @@ export async function lerOcr(arquivos, { paralelo = 3, aoProgredir } = {}) {
           aoProgredir(k, fs.readFileSync(saida, "utf-8").split("\n").filter(Boolean).length, grupo.length);
         }, 15000);
         try {
-          await rodarPowerShell(lista, saida);
+          let pastaGrupo;
+          if (pastaPng) {
+            pastaGrupo = path.join(pastaPng, `g${k}`);
+            fs.mkdirSync(pastaGrupo, { recursive: true });
+          }
+          await rodarPowerShell(lista, saida, pastaGrupo);
         } finally {
           clearInterval(timer);
         }
         for (const linha of fs.readFileSync(saida, "utf-8").split(/\r?\n/).filter(Boolean)) {
           const o = JSON.parse(linha);
-          resultado.set(o.arquivo, { texto: o.texto ?? "", erro: o.erro ?? "" });
+          resultado.set(o.arquivo, { texto: o.texto ?? "", erro: o.erro ?? "", pngs: [].concat(o.pngs ?? []) });
         }
       })
     );

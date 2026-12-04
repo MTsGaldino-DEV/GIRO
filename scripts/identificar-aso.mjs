@@ -4,6 +4,7 @@
 //   node scripts/identificar-aso.mjs --novos data/novos_sharepoint.csv
 //   node scripts/identificar-aso.mjs --todos [--simular]
 //   node scripts/identificar-aso.mjs --pasta "<Colaboradores>"
+//   node scripts/identificar-aso.mjs --sem-modelo   (não usa o leitor local do Ollama)
 //
 // Entrada: os arquivos que `baixar-sharepoint.mjs` acabou de baixar
 // (`data/novos_sharepoint.csv`) ou, com --todos, todos os da pasta local que ainda
@@ -14,6 +15,10 @@
 // máquina. O OCR não lê data manuscrita, então só se aceita sozinha a data impressa
 // com evidência forte (regra em scripts/lib/aso-data.mjs). Qualquer dúvida vai para
 // a conferência manual: um ASO errado aceito é pior que um manual a mais.
+// Se o Ollama local estiver no ar com o modelo (scripts/lib/aso-data-modelo.mjs), a
+// data que o OCR não leu é pedida ao modelo de visão LOCAL e gravada só como
+// data_sugerida (motivo 'data_sugerida_modelo'): continua pendente; quem confirma
+// é a pessoa na aba Conferência de ASO.
 //
 // Decisão por arquivo:
 //   data aceita e MAIS NOVA que o último ASO -> evento 'ASO Periódico' (apto,
@@ -38,7 +43,8 @@ import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
 import { criarClienteAdmin } from "./lib/supabase.mjs";
 import { lerOcr } from "./lib/ocr-windows.mjs";
-import { decidirData, ehCandidatoAso, extensaoDe, normalizarNome } from "./lib/aso-data.mjs";
+import { dataCriacaoPdf, decidirSugestao, lerDataComModelo, verificarOllama, MODELO_PADRAO } from "./lib/aso-data-modelo.mjs";
+import { anosNoNome, decidirData, ehCandidatoAso, extensaoDe, normalizarNome } from "./lib/aso-data.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -46,6 +52,7 @@ carregarEnv(raiz);
 const args = process.argv.slice(2);
 const simular = args.includes("--simular");
 const todos = args.includes("--todos");
+const semModelo = args.includes("--sem-modelo");
 const valorDe = (flag, padrao) => {
   const i = args.indexOf(flag);
   return i >= 0 && args[i + 1] ? args[i + 1] : padrao;
@@ -174,27 +181,51 @@ async function main() {
     // ---- 2. OCR (só dos que cabem no limite).
     const paraOcr = itens.filter((i) => i.hash).map((i) => i.completo);
     console.log(`${cont.examinados} arquivos examinados, ${itens.length} novos ASOs; lendo ${paraOcr.length} por OCR local…`);
-    const ocr = await lerOcr(paraOcr, {
-      aoProgredir: (k, feitos, total) => console.log(`  OCR ${k + 1}: ${feitos}/${total}`),
-    });
+    let usarModelo = false;
+    if (!semModelo && paraOcr.length) {
+      const problema = await verificarOllama();
+      usarModelo = !problema;
+      console.log(usarModelo ? `Leitor local ${MODELO_PADRAO} ativo para datas não lidas pelo OCR.` : `Leitor local desligado: ${problema}`);
+    }
+    const pastaPng = usarModelo ? fs.mkdtempSync(path.join(os.tmpdir(), "giro-aso-png-")) : undefined;
+    try {
+      const ocr = await lerOcr(paraOcr, {
+        pastaPng,
+        aoProgredir: (k, feitos, total) => console.log(`  OCR ${k + 1}: ${feitos}/${total}`),
+      });
 
-    // ---- 3. Decisão por arquivo.
-    for (const i of itens) {
-      if (!i.hash) {
-        i.situacao = "pendente";
-        i.motivo = i.tamanho === 0 ? "arquivo_vazio" : "arquivo_acima_8mb";
-        i.enviar = false;
-        continue;
+      // ---- 3. Decisão por arquivo.
+      for (const i of itens) {
+        if (!i.hash) {
+          i.situacao = "pendente";
+          i.motivo = i.tamanho === 0 ? "arquivo_vazio" : "arquivo_acima_8mb";
+          i.enviar = false;
+          continue;
+        }
+        const lido = ocr.get(i.completo);
+        if (!lido || lido.erro) {
+          Object.assign(i, { situacao: "pendente", motivo: "ocr_falhou", enviar: true });
+          continue;
+        }
+        const dec = decidirData({ texto: lido.texto, nome: i.nome, hoje });
+        i.dec = { aceita: dec.aceita, data: dec.data, motivoOcr: dec.motivo }; // o texto lido não é guardado
+        if (dec.aceita) i.data = dec.data;
+        else Object.assign(i, { situacao: "pendente", motivo: dec.sugerida ? "datas_divergentes" : "data_nao_lida", sugerida: dec.sugerida, enviar: true });
       }
-      const lido = ocr.get(i.completo);
-      if (!lido || lido.erro) {
-        Object.assign(i, { situacao: "pendente", motivo: "ocr_falhou", enviar: true });
-        continue;
+
+      // ---- 3b. Leitor local (Ollama) só para sugerir a data que o OCR não leu. Nunca aceita.
+      if (usarModelo) {
+        // Só PDF com data de criação: sem ela não há como conferir a leitura (decidirSugestao).
+        const semData = itens.filter((i) => i.motivo === "data_nao_lida" && ocr.get(i.completo)?.pngs?.[0] && dataCriacaoPdf(i.completo));
+        for (const [k, i] of semData.entries()) {
+          const r = await lerDataComModelo(ocr.get(i.completo).pngs[0], { hoje });
+          const sugerida = decidirSugestao(r.data, { criacaoPdf: dataCriacaoPdf(i.completo), anosNome: anosNoNome(i.nome) });
+          console.log(`  Leitor local ${k + 1}/${semData.length}: ${sugerida ? "data sugerida" : "sem sugestão"} (${r.segundos.toFixed(0)} s)`);
+          if (sugerida) Object.assign(i, { sugerida, motivo: "data_sugerida_modelo" });
+        }
       }
-      const dec = decidirData({ texto: lido.texto, nome: i.nome, hoje });
-      i.dec = { aceita: dec.aceita, data: dec.data, motivoOcr: dec.motivo }; // o texto lido não é guardado
-      if (dec.aceita) i.data = dec.data;
-      else Object.assign(i, { situacao: "pendente", motivo: dec.sugerida ? "datas_divergentes" : "data_nao_lida", sugerida: dec.sugerida, enviar: true });
+    } finally {
+      if (pastaPng) fs.rmSync(pastaPng, { recursive: true, force: true });
     }
 
     // Aceitos de cada pessoa, do mais novo ao mais antigo: só o mais novo que o último ASO vira evento.

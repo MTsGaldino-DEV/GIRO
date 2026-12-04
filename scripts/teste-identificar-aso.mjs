@@ -4,6 +4,7 @@
 // Rodar: npm run teste:identificar-aso
 import assert from "node:assert/strict";
 import { anosNoNome, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas } from "./lib/aso-data.mjs";
+import { ajustarAno, decidirSugestao, interpretarResposta } from "./lib/aso-data-modelo.mjs";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -107,6 +108,39 @@ caso("recusa: duas datas repetidas diferentes, ou repetida que contradiz o nome"
 });
 caso("recusa: a data de emissão de laudo e a de nascimento nunca viram data do ASO", () => {
   assert.equal(dec("Nascimento: 30/11/1985\nData de emissão: 22/10/2026", "ASO 2026.pdf").aceita, false);
+});
+
+// Resposta do modelo local (Ollama): só data plausível vira sugestão.
+caso("modelo: JSON com data DD/MM/AAAA", () => {
+  assert.equal(interpretarResposta('{"data": "05/03/2026"}', "2026-12-02"), "2026-03-05");
+});
+caso("modelo: ano com 2 dígitos e separador ponto", () => {
+  assert.equal(interpretarResposta('{"data": "5.3.26"}', "2026-12-02"), "2026-03-05");
+});
+caso("modelo: vazio, futuro, antigo ou inválido não sugerem", () => {
+  assert.equal(interpretarResposta('{"data": ""}', "2026-12-02"), null);
+  assert.equal(interpretarResposta('{"data": "10/12/2026"}', "2026-12-02"), null);
+  assert.equal(interpretarResposta('{"data": "10/12/2014"}', "2026-12-02"), null);
+  assert.equal(interpretarResposta('{"data": "31/02/2026"}', "2026-12-02"), null);
+  assert.equal(interpretarResposta("não sei", "2026-12-02"), null);
+});
+caso("modelo: ano do nome do arquivo corrige o ano lido", () => {
+  assert.equal(ajustarAno("2026-11-26", { anosNome: [2025], referencia: "2026-12-02" }), "2025-11-26");
+});
+caso("modelo: sem ano no nome, data muito antiga vai para o ano da referência", () => {
+  assert.equal(ajustarAno("2020-07-17", { anosNome: [], referencia: "2026-07-25" }), "2026-07-17");
+  assert.equal(ajustarAno("2020-12-20", { anosNome: [], referencia: "2026-01-05" }), "2025-12-20");
+  assert.equal(ajustarAno("2025-12-20", { anosNome: [], referencia: "2026-01-05" }), "2025-12-20");
+});
+caso("modelo: só sugere se o PDF foi criado de 0 a 45 dias depois", () => {
+  assert.equal(decidirSugestao("2026-07-10", { criacaoPdf: "2026-07-15" }), "2026-07-10");
+  assert.equal(decidirSugestao("2026-03-21", { criacaoPdf: "2026-07-30" }), null);
+  assert.equal(decidirSugestao("2026-07-20", { criacaoPdf: "2026-07-15" }), null);
+  assert.equal(decidirSugestao("2026-07-10", { criacaoPdf: "" }), null);
+  assert.equal(decidirSugestao(null, { criacaoPdf: "2026-07-15" }), null);
+});
+caso("modelo: texto fora do JSON ainda é lido", () => {
+  assert.equal(interpretarResposta("A data é 21/01/2026.", "2026-12-02"), "2026-01-21");
 });
 
 if (falhas) {

@@ -1328,3 +1328,26 @@ escolheu testar duas medidas baratas primeiro:
 - Pendente: aplicar a 0027, rodar `sincronizar-aso.mjs --simular` e depois sem a flag; decidir se a DP aceita ASO de `--todos` (histórico) na fila; rótulos de `motivo` extras na tela. Sem commit.
 
 - 23/11/2026 (Claude): migration 0027 (aso_arquivos + RPCs de conferência) aplicada no banco por `npm run db:push -- --only 0027`. Decisão de Matheus: a conferência manual é o caminho principal (OCR local quase não lê data manuscrita); não pedir padronização de nomes à DP. Não rodar `--todos` de verdade (1.057 históricos lotariam a fila). Pendente: primeiro download real (login Microsoft) e teste da gravação com uma pessoa antes de lote; commit.
+
+- 02/12/2026 (Claude): primeira execução real da sincronização (Matheus). 16 ASOs novos, todos 'pendente' em `aso_arquivos` com arquivo no storage (15 `data_nao_lida`, 1 `datas_divergentes` com sugestão 26/11/2026); nenhum anexado automaticamente, como esperado (data manuscrita). Anexar = confirmar data e resultado na aba Conferência de ASO (`fn_confirmar_aso_conferencia` cria o evento com `documento_url`). Um dos arquivos veio da pasta RESCISÃO (possível demissional: conferir antes de confirmar como periódico). Decisão sobre testar Ollama segue em aberto.
+
+## Leitor de data por modelo local (Ollama) — 02/12/2026 (Claude)
+
+- **Decisão de Matheus (02/12):** não quer digitar a data de cada ASO; testar modelo de visão LOCAL no Ollama. API externa segue proibida (dados de saúde). Regra: o modelo só preenche `data_sugerida`, nunca aceita sozinho; vale manter se acertar >= 80% nos ASOs já conferidos.
+- Ollama 0.40.19 instalado por winget; modelo inicial `qwen2.5vl:3b` (o 7b não cabe: 13 GB de RAM, ~1,5 GB livres no uso normal; roda na CPU i5-1135G7). Trocar com a variável `GIRO_MODELO_ASO`.
+- `scripts/lib/ocr-windows.ps1`/`.mjs`: opção `-PastaPng`/`pastaPng` salva cada página como PNG já na rotação escolhida pelo OCR (lado maior 1400 px); quem chama apaga.
+- `scripts/lib/aso-data-modelo.mjs`: `verificarOllama`, `lerDataComModelo(png)` (POST /api/chat em 127.0.0.1, JSON `{data}`, temperatura 0) e `interpretarResposta` (só data 2015+ e não futura; testada em `teste:identificar-aso`).
+- `identificar-aso.mjs`: se o Ollama estiver no ar com o modelo (e sem `--sem-modelo`), pendentes `data_nao_lida` recebem `data_sugerida` e motivo `data_sugerida_modelo` (rótulo na tela pede conferência). A aba já preenche o campo de data com a sugestão.
+- `scripts/sugerir-datas-aso.mjs [--simular] [--limite N]`: aplica o leitor aos pendentes que já estão na fila (baixa do storage para pasta temporária).
+- `scripts/validar-modelo-aso.mjs [--amostra N] [--modelo X]`: mede contra `data/importacao-documentos-aso.csv` (retoma; relatório em `data/validacao-modelo-aso-<modelo>.csv`, ignorado pelo Git).
+- Claude não abre as imagens dos ASOs (mandaria dados de saúde à Anthropic); só os números da validação.
+
+## GIRO como acompanhamento, sem o QSMS no sistema — brainstorming de 01–02/12/2026 (Claude)
+
+- **Decisão de Matheus:** o QSMS sai do GIRO. Ele continua agendando e lançando no GESET, mas por e-mail, fora do sistema. Uma operadora (Adriana) conduz tudo: combina a data com o supervisor por fora, envia ao QSMS, registra a resposta, corre atrás do ASO e do inapto, cobra o GESET.
+- Supervisores continuam entrando no GIRO para acompanhar, **com a mesma permissão da Adriana** (operador). O papel QSMS deixa de ser usado; as contas são desativadas na virada.
+- E-mails ao QSMS: **um por colaborador**, botão que abre a mensagem pronta no **Outlook desktop** (`mailto:`), destinatário único e configurável pelo admin. Prazo de resposta: 3 dias úteis. Contraproposta do QSMS aceita pelo supervisor: só registra, sem e-mail de confirmação.
+- ASO e AVP vão juntos quando os dois estão na janela de 90 dias. Itens em andamento são convertidos para as etapas novas. O bloco "Pendências por responsável" sai do Dashboard. O Radar ganha "Parado há". A conferência do OneDrive passa a concluir o item.
+- E-mail semanal novo aos supervisores: fica para depois (Matheus quer desenvolver). Virada: tudo junto (0028, app, contas), num dia combinado.
+- Caminho escolhido: adaptar a máquina de estados atual (migration 0028). Especificação: `docs/superpowers/specs/2026-12-02-acompanhamento-sem-qsms-design.md` (seção 14 lista as calls do Claude a conferir). **Aguardando aprovação de Matheus**, depois plano de implementação. Nada implementado, sem commit.
+- **Validação (02/12, 30 ASOs conhecidos, `qwen2.5vl:3b`, ~110 s/ASO na CPU):** leitura crua 17 certos / 12 errados / 1 sem leitura (57%). Em 8 dos 12 erros dia e mês estavam certos e só o ano errado ("26" manuscrito lido como 2020/2021/2016/2023). Política adotada em `decidirSugestao`: (1) `ajustarAno`: um ano no nome do arquivo vale; sem ano no nome e data > 18 meses antes da referência, vira o ano da referência; (2) só sugere se o PDF tem data de criação (`dataCriacaoPdf`) e a data lida fica 0–45 dias antes dela (nos acertos foi 0–31; os 4 PDFs sem data de criação estavam todos errados). Resultado com a política: **23 sugestões certas (77%), 1 errada (3%), 6 sem sugestão** (96% de acerto quando sugere). Amostra pequena; remedir com `validar-modelo-aso.mjs --amostra 60` se quiser mais confiança.

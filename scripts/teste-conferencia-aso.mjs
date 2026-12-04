@@ -28,6 +28,7 @@ caso("1º de janeiro de 2000 é aceito", () => assert.equal(validarDataConferenc
 
 caso("motivo data_nao_lida", () => assert.match(rotuloMotivo("data_nao_lida"), /ler a data/));
 caso("motivo datas_divergentes", () => assert.match(rotuloMotivo("datas_divergentes"), /diferentes/));
+caso("motivo data_sugerida_modelo pede conferência", () => assert.match(rotuloMotivo("data_sugerida_modelo"), /confira/));
 caso("motivo ausente", () => assert.equal(rotuloMotivo(null), "Aguardando conferência."));
 caso("motivo desconhecido aparece como veio", () => assert.equal(rotuloMotivo("outro"), "outro"));
 

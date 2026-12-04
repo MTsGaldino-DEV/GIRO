@@ -5,10 +5,15 @@
 # Saída: uma linha JSON por arquivo: { arquivo, paginas, rotacao, texto, erro }.
 #   texto = linhas da melhor rotação de cada página (0/90/180/270), separadas por "\n";
 #   páginas separadas por "\f". Só as primeiras $MaxPaginas páginas são lidas.
+# Com -PastaPng, cada página também é salva como PNG já na rotação escolhida
+# (lado maior = $LadoPng px), para o leitor de data por modelo local; a saída
+# ganha "pngs" com os caminhos. Quem chama apaga a pasta.
 param(
   [Parameter(Mandatory = $true)][string]$Lista,
   [Parameter(Mandatory = $true)][string]$Saida,
-  [int]$MaxPaginas = 3
+  [int]$MaxPaginas = 3,
+  [string]$PastaPng = '',
+  [int]$LadoPng = 1400
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -19,6 +24,7 @@ $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRunt
 $null = [Windows.Storage.Streams.InMemoryRandomAccessStream, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
 $null = [Windows.Graphics.Imaging.BitmapTransform, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapEncoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
 
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
@@ -51,6 +57,34 @@ function LerBitmap($stream, $graus) {
   ($res.Lines | ForEach-Object { $_.Text }) -join "`n"
 }
 
+# Salva a página girada e reduzida como PNG (só com -PastaPng).
+$script:nPng = 0
+function SalvarPng($stream, $graus) {
+  $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+  $escala = [Math]::Min(1.0, $LadoPng / [Math]::Max($dec.PixelWidth, $dec.PixelHeight))
+  $tr = New-Object Windows.Graphics.Imaging.BitmapTransform
+  $tr.ScaledWidth = [uint32][Math]::Max(1, [Math]::Round($dec.PixelWidth * $escala))
+  $tr.ScaledHeight = [uint32][Math]::Max(1, [Math]::Round($dec.PixelHeight * $escala))
+  $tr.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+  switch ($graus) {
+    90 { $tr.Rotation = [Windows.Graphics.Imaging.BitmapRotation]::Clockwise90Degrees }
+    180 { $tr.Rotation = [Windows.Graphics.Imaging.BitmapRotation]::Clockwise180Degrees }
+    270 { $tr.Rotation = [Windows.Graphics.Imaging.BitmapRotation]::Clockwise270Degrees }
+  }
+  $bmp = Await ($dec.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied, $tr, [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation, [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage)) ([Windows.Graphics.Imaging.SoftwareBitmap])
+  $mem = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+  $enc = Await ([Windows.Graphics.Imaging.BitmapEncoder]::CreateAsync([Windows.Graphics.Imaging.BitmapEncoder]::PngEncoderId, $mem)) ([Windows.Graphics.Imaging.BitmapEncoder])
+  $enc.SetSoftwareBitmap($bmp)
+  $null = $asTaskAcao.Invoke($null, @($enc.FlushAsync())).Wait(-1)
+  $script:nPng++
+  $destino = Join-Path $PastaPng ("p{0:D5}.png" -f $script:nPng)
+  $null = $mem.Seek(0)
+  $origem = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($mem)
+  $arquivo = [System.IO.File]::Create($destino)
+  try { $origem.CopyTo($arquivo) } finally { $arquivo.Dispose(); $origem.Dispose(); $mem.Dispose() }
+  $destino
+}
+
 # Melhor rotação para um fluxo de imagem (PNG/JPG): para cedo se já achou âncoras demais.
 function LerPagina($abrirStream) {
   $melhor = ''; $melhorPts = -1; $melhorGraus = 0
@@ -61,7 +95,12 @@ function LerPagina($abrirStream) {
     if ($p -gt $melhorPts) { $melhor = $texto; $melhorPts = $p; $melhorGraus = $g }
     if ($melhorPts -ge 5) { break }
   }
-  [pscustomobject]@{ texto = $melhor; graus = $melhorGraus }
+  $png = ''
+  if ($PastaPng) {
+    $s = (& $abrirStream)
+    try { $png = SalvarPng $s $melhorGraus } finally { $s.Dispose() }
+  }
+  [pscustomobject]@{ texto = $melhor; graus = $melhorGraus; png = $png }
 }
 
 $escritor = New-Object System.IO.StreamWriter($Saida, $false, (New-Object System.Text.UTF8Encoding $false))
@@ -69,7 +108,7 @@ try {
   foreach ($linha in (Get-Content -LiteralPath $Lista -Encoding UTF8)) {
     [string]$caminho = $linha
     if (-not $caminho.Trim()) { continue }
-    $r = [ordered]@{ arquivo = $caminho; paginas = 0; rotacao = @(); texto = ''; erro = '' }
+    $r = [ordered]@{ arquivo = $caminho; paginas = 0; rotacao = @(); texto = ''; erro = ''; pngs = @() }
     try {
       $ext = [IO.Path]::GetExtension($caminho).ToLowerInvariant()
       $arq = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($caminho)) ([Windows.Storage.StorageFile])
@@ -92,11 +131,13 @@ try {
           $pg = LerPagina { $null = $mem.Seek(0); , $mem.CloneStream() }
           $mem.Dispose()
           $textos += $pg.texto; $r.rotacao += $pg.graus
+          if ($pg.png) { $r.pngs += $pg.png }
         }
       } else {
         $r.paginas = 1
         $pg = LerPagina { Await ($arq.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType]) }
         $textos += $pg.texto; $r.rotacao += $pg.graus
+        if ($pg.png) { $r.pngs += $pg.png }
       }
       $r.texto = $textos -join "`f"
     } catch {
