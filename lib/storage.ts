@@ -14,8 +14,10 @@ export const BUCKET_FOTOS = "fotos";
 /**
  * Bucket dos anexos do colaborador (avaliação psicológica, certificados, RG).
  *
- * Separado de `asos` porque as políticas diferem: `asos` é só QSMS na leitura;
- * aqui o supervisor precisa enxergar o documento da própria equipe.
+ * Separado de `asos` porque as políticas diferem. Desde a 0016, leitura e
+ * escrita de `asos` e `documentos` usam `fn_e_operador()` (qualquer operador
+ * ativo); só o UPDATE (0022) e o delete em `asos` continuam restritos a
+ * QSMS/admin.
  */
 export const BUCKET_DOCUMENTOS = "documentos";
 

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { Perfil } from "@/lib/tipos";
+import { rotaInicial } from "@/lib/rota-inicial";
 import {
   IconeDashboard,
   IconeRadar,
@@ -128,7 +129,7 @@ function Contador({ quantidade }: { quantidade: number }) {
 function Marca({ perfil, aoNavegar }: { perfil: Perfil; aoNavegar?: () => void }) {
   return (
     <Link
-      href={perfil.papel === "supervisor" ? "/radar" : "/dashboard"}
+      href={rotaInicial(perfil)}
       className="sidebar__logo no-underline"
       aria-label="GIRO, página inicial"
       onClick={aoNavegar}

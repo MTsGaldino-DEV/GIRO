@@ -13,7 +13,8 @@ import type { ColaboradorCompleto } from "./colaborador";
  * É seguro porque a filtragem por papel mora na RLS do Postgres, não aqui:
  * `vw_status_colaborador`, `vw_itens_abertos` e `vw_documentos_colaborador` são
  * `security_invoker = true`, e as políticas de `colaboradores` e
- * `documentos_colaborador` filtram por `fn_e_qsms()` ou equipe. Quem abrir o
+ * `documentos_colaborador` usam `fn_e_operador()` desde a 0016 (só o UPDATE de
+ * `asos`, da 0022, e o delete em `asos` ficam com QSMS/admin). Quem abrir o
  * DevTools e refizer estas consultas à mão recebe exatamente as mesmas linhas.
  *
  * Mesmo padrão já provado em `lib/consulta-itens.ts` e `components/tabela-itens.tsx`.

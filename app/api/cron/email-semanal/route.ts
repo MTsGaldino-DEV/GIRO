@@ -8,6 +8,11 @@ import type { ItemAberto } from "@/lib/tipos";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+/** Chave de desligamento do envio semanal; é função (não constante) para o restante do código seguir verificado pelo TypeScript. */
+function cronDesativado(): boolean {
+  return true;
+}
+
 /**
  * Cron de segunda-feira: um e-mail por supervisor, só com a equipe dele.
  *
@@ -16,11 +21,6 @@ export const maxDuration = 60;
  * recebe nada — e-mail que chega toda semana sem conteúdo vira e-mail que
  * ninguém abre, inclusive na semana em que importa.
  */
-/** Chave de desligamento do envio semanal; é função (não constante) para o restante do código seguir verificado pelo TypeScript. */
-function cronDesativado(): boolean {
-  return true;
-}
-
 async function executar(request: NextRequest) {
   if (!cronAutorizado(request)) {
     return NextResponse.json({ erro: "não autorizado" }, { status: 401 });

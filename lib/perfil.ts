@@ -2,6 +2,7 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { criarClienteServidor } from "./supabase/server";
 import type { Perfil } from "./tipos";
+import { rotaInicial } from "./rota-inicial";
 
 /**
  * Perfil do usuário logado, ou null.
@@ -78,7 +79,4 @@ export async function exigirAdmin(): Promise<Perfil> {
   return perfil;
 }
 
-export function rotaInicial(perfil: Pick<Perfil, "papel">): string {
-  // Admin entra no Dashboard; supervisor, QSMS e os demais caem direto no Radar.
-  return perfil.papel === "admin" ? "/dashboard" : "/radar";
-}
+export { rotaInicial };
