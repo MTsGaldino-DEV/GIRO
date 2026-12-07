@@ -16,7 +16,7 @@ import { BUCKET_FOTOS } from "@/lib/storage";
 import { diasParadosTexto, formatarData, formatarDataFuso } from "@/lib/dominio";
 import { cobrarQsms, marcarGeset } from "@/app/(app)/qsms/geset-acoes";
 import { EmailPronto } from "@/components/email-pronto";
-import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
+import { abrirEmail, type EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 import { AvatarColaborador } from "@/components/avatar-colaborador";
 import { Vazio } from "@/components/aviso";
 import { BotaoNomeColaborador } from "@/components/perfil/botao-nome";
@@ -175,7 +175,7 @@ export function ListaGeset({
     focarAvisoSePerdido.current = true;
     setAviso({ tipo: "ok", mensagem: resultado.mensagem, email: resultado.email });
     // O registro já está gravado: abrir o e-mail é o passo seguinte, no Outlook de quem clicou.
-    if (resultado.email) window.location.href = resultado.email.href;
+    if (resultado.email) abrirEmail(resultado.email.href);
     router.refresh();
     await buscar(filtrosAtuais.current);
   }

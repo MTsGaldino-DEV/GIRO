@@ -3,7 +3,7 @@
 // Os textos são inventados; nenhum dado real.
 // Rodar: npm run teste:identificar-aso
 import assert from "node:assert/strict";
-import { acaoParaRepetido, anosNoNome, classificarExame, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
+import { acaoParaRepetido, anosNoNome, classificarExame, compararComRadar, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
 import { ajustarAno, decidirSugestao, interpretarResposta, perguntaDe } from "./lib/aso-data-modelo.mjs";
 
 let falhas = 0;
@@ -218,6 +218,19 @@ caso("arquivo nunca lido: só entra o criado 30+ dias depois do último exame", 
 caso("arquivo nunca lido: quem não tem exame registrado tem todos examinados", () => {
   assert.equal(posteriorAoUltimo({ criadoEm: "", ultimo: undefined }), true);
   assert.equal(posteriorAoUltimo({ criadoEm: "2019-01-01", ultimo: null }), true);
+});
+
+caso("radar: data lida igual à registrada bate", () => {
+  assert.deepEqual(compararComRadar({ radar: "2026-03-12", sugerida: "2026-03-12" }), { situacao: "bate", data: "2026-03-12" });
+});
+caso("radar: leitura crua igual à registrada bate, mesmo com sugestão diferente", () => {
+  assert.equal(compararComRadar({ radar: "2026-03-12", sugerida: "2025-03-12", tambemVale: ["2026-03-12"] }).situacao, "bate");
+});
+caso("radar: sugestão diferente diverge e vai com a data lida", () => {
+  assert.deepEqual(compararComRadar({ radar: "2026-03-12", sugerida: "2025-03-12" }), { situacao: "diverge", data: "2025-03-12" });
+});
+caso("radar: sem sugestão confiável fica sem leitura, sem propor a leitura crua", () => {
+  assert.deepEqual(compararComRadar({ radar: "2026-03-12", sugerida: null, tambemVale: ["2021-03-12", null] }), { situacao: "sem_leitura", data: null });
 });
 
 if (falhas) {

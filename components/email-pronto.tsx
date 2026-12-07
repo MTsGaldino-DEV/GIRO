@@ -36,7 +36,9 @@ export function EmailPronto({
     <div className="grid gap-2">
       {email.semDestinatario && <Aviso>Configure o e-mail do QSMS em Administração → Configurações.</Aviso>}
       <div className="flex flex-wrap items-center gap-3 text-label">
-        <a href={email.href}>{rotuloAbrir}</a>
+        <a href={email.href} target="_blank" rel="noopener">
+          {rotuloAbrir}
+        </a>
         <button type="button" className="btn btn--secondary" onClick={copiar}>
           Copiar texto
         </button>

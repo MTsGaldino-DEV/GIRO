@@ -241,3 +241,13 @@ export function sugerirDataAvp({ texto, nome, hoje }) {
   const datas = new Set((emissao.length ? emissao : candidatas).map((d) => d.iso));
   return datas.size === 1 ? [...datas][0] : null;
 }
+
+/**
+ * Compara o que se leu no documento com a data que está no Radar. `sugerida` é a
+ * leitura confiável (é a única que vira divergência); `tambemVale` são leituras
+ * mais fracas, que servem só para confirmar a data do Radar.
+ */
+export function compararComRadar({ radar, sugerida, tambemVale = [] }) {
+  if (sugerida === radar || tambemVale.includes(radar)) return { situacao: "bate", data: radar };
+  return sugerida ? { situacao: "diverge", data: sugerida } : { situacao: "sem_leitura", data: null };
+}

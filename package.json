@@ -36,6 +36,8 @@
     "teste:neo-carga-args": "node scripts/teste-neo-carga-args.mjs",
     "teste:avp": "node scripts/teste-avp-conferencia.mjs",
     "teste:identificar-aso": "node scripts/teste-identificar-aso.mjs",
+    "teste:conferencia-radar": "node scripts/teste-conferencia-radar.mjs",
+    "radar:conferir": "node scripts/conferir-datas-radar.mjs",
     "aso:sincronizar": "node scripts/sincronizar-aso.mjs",
     "neo:carga": "node --experimental-strip-types scripts/neo-primeira-carga.mjs",
     "importar": "node scripts/importar-ativos.mjs",

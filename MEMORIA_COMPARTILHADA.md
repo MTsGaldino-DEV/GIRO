@@ -1425,3 +1425,25 @@ Substitui o "A decidir" e o "Nada implementado" acima. Spec e plano em `docs/sup
 - **Para depois (pedido de Matheus):** uma "geral em todos os documentos", só para administrador, para atualizar quando quiser. Não implementada; `--todos` encheria a fila com o histórico, então precisa de desenho.
 - Primeira rodada pelo atalho (07/12): 26 ASOs na conferência (20 com data sugerida, 6 sem), 0 falhas; 11 dos 14 vencidos têm arquivo na fila.
 - Commitado e enviado para a `main` em 07/12 com ok de Matheus.
+
+## E-mail pronto em outra guia e envio direto — 07/12/2026 (Claude)
+
+- O `mailto:` abria na guia do GIRO (leitor de e-mail do navegador na web). Agora abre em outra guia (`abrirEmail` em `lib/email-qsms.ts` e `target="_blank"` no aviso). `teste:email-qsms` e `tsc` passaram; não testado no navegador; ainda não commitado.
+- Matheus perguntou sobre enviar com um clique, sem revisão e sem abrir o Outlook. Possível pelo servidor; opções a decidir: Microsoft 365 (Graph, depende da TI), Resend (depende de verificar domínio no DNS). `RESEND_API_KEY` local não está preenchida.
+
+## Download da pasta inteira do SharePoint (07/12/2026)
+
+- `node scripts/baixar-sharepoint.mjs --tudo [--simular]` baixa toda a `1 - GV ATIVOS` (911 pastas + 2 arquivos soltos) na mesma pasta `Colaboradores`; não toca nos CSVs da sincronização de ASO. Relatório: `data/download_sharepoint_tudo.csv`.
+- Verificado por simulação parcial (299/911, interrompida para Matheus rodar no cmd): 19.161 arquivos já locais reconhecidos, nenhum seria baixado de novo, 0 erros.
+- Não rodar junto com `aso:sincronizar` (mesmo perfil do Edge). Mudança ainda não commitada.
+- 07/12 13:35: o `HTTP 302` das primeiras rodadas era limite de ritmo do SharePoint (`/_layouts/15/Throttle.htm`), não sessão expirada. `pedir()` agora espaça os pedidos, pausa e retoma sozinho (vale também para `aso:sincronizar`; pausa ainda não observada em execução real). Download real iniciado pelo Claude em segundo plano às 13:36.
+- 07/12 16:01: download concluído (911/911 pastas, 0 erros, nenhuma pausa por limite). No disco: 911 pastas, 51.956 arquivos, 25,7 GB; 11 arquivos com caminho de 260+ caracteres e 30 vazios (origem não conferida).
+
+## Conferência das datas do Radar — 07/12/2026 (Claude)
+
+- Pedido de Matheus: conferir a data de cada documento contra o Radar; o que não bater vai para a aba Conferência de exames.
+- Feito: migration `0030_conferencia_radar.sql` (coluna `evento_conferido_id`; confirmar a linha corrige o exame, não cria outro), `npm run radar:conferir [--simular] [--tipo aso|avp] [--limite N]`, tela mostra "no Radar / no arquivo parece". Campo começa na data do Radar. Exames já conferidos por pessoa ficam de fora.
+- Verificado: `teste:conferencia-radar` 14/0 (0030 só dentro da transação), `teste:identificar-aso`, `teste:conferencia-aso`, typecheck. Simulação AVP: 183 lidas, 177 batem, 2 divergem, 4 sem leitura. Tela não vista no navegador.
+- 07/12, com ok de Matheus: 0030 aplicada (`teste:conferencia-radar` 13/0, `teste:avp` 18/0, `teste:acompanhamento` 128/0, consulta da tela ok), commit/push para a `main` e `radar:conferir` real iniciado. Amostra de 4 ASOs: 4 batem, ~2,5 min cada.
+- Pendente: Matheus tratar a fila e ver a tela publicada. Depois da 0030 não reaplicar a 0029 sozinha.
+- Observado em 07/12: o e-mail do QSMS em Configurações é de teste.

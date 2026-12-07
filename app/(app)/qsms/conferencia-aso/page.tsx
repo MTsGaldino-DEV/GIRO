@@ -22,6 +22,8 @@ interface LinhaBruta {
   tipo: TipoExame;
   criado_em: string;
   colaboradores: { nome: string; matricula: number; exige_avp: boolean } | null;
+  /** Exame do Radar cuja data esta linha confere (0030); null numa linha comum. */
+  conferido: { data_documento: string; data_realizado: string | null } | null;
 }
 
 export default async function PaginaConferenciaAso() {
@@ -31,7 +33,7 @@ export default async function PaginaConferenciaAso() {
   const { data, count } = await supabase
     .from("aso_arquivos")
     .select(
-      "id, nome_arquivo, storage_path, data_sugerida, motivo, tipo, criado_em, colaboradores(nome, matricula, exige_avp)",
+      "id, nome_arquivo, storage_path, data_sugerida, motivo, tipo, criado_em, colaboradores(nome, matricula, exige_avp), conferido:eventos_requisito!evento_conferido_id(data_documento, data_realizado)",
       { count: "exact" }
     )
     .eq("situacao", "pendente")
@@ -54,6 +56,7 @@ export default async function PaginaConferenciaAso() {
       dataSugerida: l.data_sugerida,
       dataArquivo: l.criado_em.slice(0, 10),
       motivo: rotuloMotivo(l.motivo),
+      dataRadar: l.conferido ? (l.conferido.data_realizado ?? l.conferido.data_documento) : null,
     }))
   );
 

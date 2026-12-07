@@ -39,6 +39,11 @@ export function mensagemRegistrado(tipo: TipoExame, tambemAvp: boolean): string 
   return tambemAvp ? "ASO e avaliação psicológica registrados." : "ASO registrado.";
 }
 
+/** Depois de conferir a data de um exame que já estava no Radar. */
+export function mensagemConferida(dataRadar: string, dataInformada: string): string {
+  return dataInformada === dataRadar ? "Data do Radar confirmada." : "Data do Radar corrigida.";
+}
+
 /** Mesma data mínima de registrarAsoRetroativo: ASO de 2015 é quase sempre ano digitado errado. */
 export const DATA_MINIMA_ASO = "2000-01-01";
 
@@ -72,6 +77,10 @@ export function rotuloMotivo(motivo: string | null | undefined): string {
       return "Data sugerida pelo leitor local (manuscrita): confira no arquivo antes de confirmar.";
     case "data_sugerida_ocr":
       return "Data lida no documento: confira no arquivo antes de confirmar.";
+    case "radar_diverge":
+      return "A data lida no arquivo não bate com o Radar: confira no documento.";
+    case "radar_sem_leitura":
+      return "Não foi possível conferir a data do Radar no arquivo: confira no documento.";
     case "ocr_falhou":
       return "A leitura automática do arquivo falhou.";
     case "arquivo_acima_8mb":

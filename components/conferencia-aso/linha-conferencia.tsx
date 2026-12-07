@@ -10,6 +10,7 @@ import { BotaoExcluir } from "@/components/botao-excluir";
 import { EmailPronto } from "@/components/email-pronto";
 import { LinksDocumento } from "@/components/links-documento";
 import {
+  mensagemConferida,
   mensagemRegistrado,
   podeMarcarAvp,
   requisitoDoTipo,
@@ -17,6 +18,7 @@ import {
   TIPOS_EXAME,
   type TipoExame,
 } from "@/lib/conferencia-aso";
+import { formatarData } from "@/lib/dominio";
 import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 
 export interface ArquivoConferencia {
@@ -34,6 +36,8 @@ export interface ArquivoConferencia {
   /** Dia em que o arquivo entrou na fila (YYYY-MM-DD); só nomeia o download. */
   dataArquivo: string;
   motivo: string;
+  /** Preenchida quando a linha confere a data de um exame que já está no Radar. */
+  dataRadar: string | null;
 }
 
 type AvisoEmail = { id: number; mensagem: string; email: EmailProntoDados };
@@ -96,6 +100,9 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   const [registrado, setRegistrado] = useState("");
   const emAndamento = useRef(false);
   const avisos = useContext(ContextoAvisos);
+  // Na conferência do Radar o campo começa na data registrada: confirmar sem mexer não muda nada.
+  const { dataRadar } = arquivo;
+  const [data, setData] = useState(dataRadar ?? arquivo.dataSugerida ?? "");
 
   // A ação é chamada direto (sem `useActionState`): a página revalida e a linha
   // pode sair da tela antes de um efeito rodar, e o aviso do QSMS se perderia.
@@ -115,7 +122,13 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
 
     emAndamento.current = false;
     setPendente(false);
-    if (resposta.ok) setRegistrado(mensagemRegistrado(tipo, dados.get("tambem_avp") === "on"));
+    if (resposta.ok) {
+      setRegistrado(
+        dataRadar
+          ? mensagemConferida(dataRadar, String(dados.get("data_documento")))
+          : mensagemRegistrado(tipo, dados.get("tambem_avp") === "on")
+      );
+    }
     setEstado(resposta);
     if (resposta.ok && resposta.email) avisos?.mostrar(`${arquivo.colaborador}: ${resposta.mensagem}`, resposta.email);
   }
@@ -131,7 +144,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   const idCampo = `data-${arquivo.id}`;
   const idResultado = `resultado-${arquivo.id}`;
   const idTipo = `tipo-${arquivo.id}`;
-  const mostraAvp = podeMarcarAvp({ tipo, exigeAvp: arquivo.exigeAvp, resultado });
+  const mostraAvp = !dataRadar && podeMarcarAvp({ tipo, exigeAvp: arquivo.exigeAvp, resultado });
 
   return (
     <li className="py-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
@@ -144,11 +157,28 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
         </p>
         <p className="m-0 text-caption text-ink-muted break-all">{arquivo.nomeArquivo}</p>
         <p className="m-0 mt-1 text-label text-ink-muted">{arquivo.motivo}</p>
+        {dataRadar && (
+          <p className="m-0 mt-1 text-label tabular">
+            {requisitoDoTipo(tipo)} · no Radar: <strong>{formatarData(dataRadar)}</strong>
+            {arquivo.dataSugerida && (
+              <>
+                {" "}· no arquivo parece: <strong>{formatarData(arquivo.dataSugerida)}</strong>{" "}
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={() => setData(arquivo.dataSugerida as string)}
+                >
+                  Usar esta
+                </button>
+              </>
+            )}
+          </p>
+        )}
         <p className="m-0 mt-1">
           <LinksDocumento
             url={arquivo.url}
             requisito={requisitoDoTipo(tipo)}
-            dataDocumento={arquivo.dataSugerida ?? arquivo.dataArquivo}
+            dataDocumento={dataRadar ?? arquivo.dataSugerida ?? arquivo.dataArquivo}
             caminho={arquivo.url ? arquivo.caminho : null}
           />
         </p>
@@ -157,6 +187,8 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
       <div className="flex flex-wrap items-end gap-3">
         <form onSubmit={confirmar} className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="arquivo_id" value={arquivo.id} />
+          {dataRadar && <input type="hidden" name="tipo" value={tipo} />}
+          {!dataRadar && (
           <div>
             <label className="label" htmlFor={idTipo}>Tipo</label>
             <select
@@ -171,20 +203,23 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
               ))}
             </select>
           </div>
+          )}
           <div>
             <label className="label" htmlFor={idCampo}>
               Data do exame
-              {arquivo.dataSugerida && <span className="text-ink-faint"> (sugerida)</span>}
+              {!dataRadar && arquivo.dataSugerida && <span className="text-ink-faint"> (sugerida)</span>}
             </label>
             <input
               id={idCampo}
               name="data_documento"
               type="date"
               className="field"
-              defaultValue={arquivo.dataSugerida ?? ""}
+              value={data}
+              onChange={(e) => setData(e.target.value)}
               required
             />
           </div>
+          {!dataRadar && (
           <div>
             <label className="label" htmlFor={idResultado}>Resultado</label>
             <select
@@ -199,6 +234,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
               ))}
             </select>
           </div>
+          )}
           <BotaoConfirmar pendente={pendente} />
           {mostraAvp && (
             <label className="flex basis-full items-center gap-2 text-label">
@@ -213,7 +249,11 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
           id={arquivo.id}
           nome={`o arquivo de ${arquivo.colaborador}`}
           rotulo="Ignorar"
-          confirmacao={`Ignorar este arquivo de ${arquivo.colaborador}? Ele sai da fila e nenhum exame é registrado.`}
+          confirmacao={
+            dataRadar
+              ? `Ignorar a conferência de ${arquivo.colaborador}? Ela sai da fila e o Radar fica como está.`
+              : `Ignorar este arquivo de ${arquivo.colaborador}? Ele sai da fila e nenhum exame é registrado.`
+          }
         />
       </div>
 

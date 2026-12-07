@@ -18,7 +18,7 @@ import { Concluido, type AoConcluir } from "@/components/formularios-item";
 import { criarClienteNavegador } from "@/lib/supabase/browser";
 import { ITENS_NO_ENVIO, type ItemEnvio } from "@/lib/acompanhamento";
 import { formatarData, hojeIso } from "@/lib/dominio";
-import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
+import { abrirEmail, type EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 import type { Clinica, ItemAberto } from "@/lib/tipos";
 
 /**
@@ -136,7 +136,7 @@ function useFormularioAcao(
 
     if (resposta.email) {
       // A RPC já gravou: abrir o e-mail é o passo seguinte, no Outlook de quem clicou.
-      window.location.href = resposta.email.href;
+      abrirEmail(resposta.email.href);
       painel?.mostrar({ mensagem: resposta.mensagem, email: resposta.email });
     } else {
       aoConcluir?.(resposta.mensagem);

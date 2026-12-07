@@ -2,7 +2,7 @@
 // Rodar: npm run teste:conferencia-aso
 import assert from "node:assert/strict";
 import {
-  ehResultadoAso, ehTipoExame, mensagemRegistrado, podeMarcarAvp, requisitoDoTipo, rotuloMotivo, validarDataConferencia,
+  ehResultadoAso, ehTipoExame, mensagemConferida, mensagemRegistrado, podeMarcarAvp, requisitoDoTipo, rotuloMotivo, validarDataConferencia,
 } from "../lib/conferencia-aso.ts";
 
 let falhas = 0;
@@ -58,6 +58,15 @@ caso("mensagem de sucesso por tipo", () => {
   assert.equal(mensagemRegistrado("aso", false), "ASO registrado.");
   assert.equal(mensagemRegistrado("avp", false), "Avaliação psicológica registrada.");
   assert.equal(mensagemRegistrado("aso", true), "ASO e avaliação psicológica registrados.");
+});
+
+caso("linhas do Radar têm motivo em português", () => {
+  assert.match(rotuloMotivo("radar_diverge"), /não bate com o Radar/);
+  assert.match(rotuloMotivo("radar_sem_leitura"), /conferir a data do Radar/);
+});
+caso("mensagem depois de conferir a data do Radar", () => {
+  assert.equal(mensagemConferida("2026-03-12", "2026-03-12"), "Data do Radar confirmada.");
+  assert.equal(mensagemConferida("2026-03-12", "2025-03-12"), "Data do Radar corrigida.");
 });
 
 if (falhas > 0) {

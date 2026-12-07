@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   emailCancelarAgendamento,
   emailCobrancaGeset,
+  abrirEmail,
   emailDataQsms,
   emailTratativaQsms,
   montarMailto,
@@ -145,6 +146,12 @@ caso("texto para copiar", () => {
   assert.ok(linhas.some((l) => l.includes(m.assunto)));
   assert.ok(t.includes(m.corpo));
   assert.ok(linhas.some((l) => l.includes("c@exemplo.invalido")));
+});
+
+caso("abre o e-mail em outra guia, sem tirar o GIRO da tela", () => {
+  const chamadas = [];
+  abrirEmail("mailto:qsms@exemplo.invalido?subject=x", { open: (...a) => chamadas.push(a) });
+  assert.deepEqual(chamadas, [["mailto:qsms@exemplo.invalido?subject=x", "_blank", "noopener"]]);
 });
 
 if (falhas > 0) {

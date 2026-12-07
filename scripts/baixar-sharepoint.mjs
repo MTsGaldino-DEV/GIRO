@@ -15,6 +15,13 @@
 //               há ASOs em "ASO", "ASO S", GESET e na raiz). A listagem das pastas continua
 //               completa; só o download é filtrado. Sem a flag, baixa tudo como antes (padrão
 //               mais seguro: não perde documento por um nome inesperado).
+//
+//       node scripts/baixar-sharepoint.mjs --tudo [--simular] [--destino <pasta>]
+//   --tudo      baixa a raiz inteira (todos os colaboradores, não só o mapa 211). Quem está
+//               no mapa vai para a pasta com o nome oficial, que já existe no disco; os demais,
+//               para o nome da pasta no SharePoint. Não toca em novos_sharepoint.csv nem no
+//               relatório da 211; grava data/download_sharepoint_tudo.csv.
+//   --simular   (só com --tudo) conta o que falta e o tamanho, sem baixar nada.
 
 import { chromium } from '@playwright/test'
 import fs from 'node:fs'
@@ -36,6 +43,9 @@ const DESTINO =
   arg('--destino') ?? path.join(os.homedir(), 'OneDrive - ENGELMIG ENERGIA LTDA', 'Área de Trabalho', 'Colaboradores')
 const SO = arg('--so')?.split(',').map((s) => s.trim())
 const MODO_ASO = args.includes('--modo-aso')
+const TUDO = args.includes('--tudo')
+const SIMULAR = args.includes('--simular')
+const RELATORIO_TUDO = path.resolve('data/download_sharepoint_tudo.csv')
 const NOVOS = path.resolve('data/novos_sharepoint.csv')
 const PERFIL = path.join(os.homedir(), 'AppData', 'Local', 'giro-sharepoint-sessao')
 const MAPA = path.resolve('data/mapa_sharepoint_211.csv')
@@ -57,8 +67,34 @@ function lerMapa() {
   return linhas.map((l) => Object.fromEntries(l.split(';').map((v, i) => [cab[i], v])))
 }
 
+// Fila única de pedidos de todos os trabalhadores: um a cada `intervalo`, e todos
+// param juntos quando o SharePoint limita o ritmo (429/503 ou 302 → Throttle.htm).
+let intervalo = 200
+let liberadoEm = 0
+const PAUSAS_S = [60, 120, 300, 600, 900]
+
+async function vez() {
+  while (Date.now() < liberadoEm) await espera(liberadoEm - Date.now())
+  liberadoEm = Date.now() + intervalo
+}
+
+const limitado = (res) =>
+  res.status() === 429 || res.status() === 503 || /throttle\.htm/i.test(res.headers()['location'] ?? '')
+
+function pausar(res, vezes) {
+  const seg = Number(res.headers()['retry-after']) || PAUSAS_S[Math.min(vezes, PAUSAS_S.length) - 1]
+  // Os pedidos que já estavam no ar caem juntos: só o primeiro conta e avisa.
+  if (liberadoEm - Date.now() < 30_000) {
+    intervalo = Math.min(intervalo * 2, 2000)
+    log(`  SharePoint pediu para diminuir o ritmo: pausa de ${seg}s e continua sozinho.`)
+  }
+  liberadoEm = Math.max(liberadoEm, Date.now() + seg * 1000)
+}
+
 async function pedir(request, url, { binario = false } = {}) {
+  let vezesLimitado = 0
   for (let tentativa = 1; ; tentativa++) {
+    await vez()
     let res
     try {
       res = await request.get(url, {
@@ -75,13 +111,21 @@ async function pedir(request, url, { binario = false } = {}) {
     }
     if (res.ok()) return binario ? res.body() : res.json()
     const status = res.status()
-    if ((status === 429 || status === 503 || status >= 500) && tentativa < 6) {
+    if (limitado(res)) {
+      if (++vezesLimitado > 12) throw new Error('SharePoint continua limitando o ritmo')
+      pausar(res, vezesLimitado)
+      tentativa-- // limite de ritmo não gasta as tentativas de erro
+      continue
+    }
+    if (status >= 500 && tentativa < 6) {
       const seg = Number(res.headers()['retry-after']) || 5 * tentativa
       log(`  HTTP ${status}, aguardando ${seg}s…`)
       await espera(seg * 1000)
       continue
     }
-    throw new Error(`HTTP ${status} em ${decodeURIComponent(url).slice(0, 200)}`)
+    // Destino do redirecionamento sem a query, que pode levar token.
+    const para = res.headers()['location']?.split('?')[0]
+    throw new Error(`HTTP ${status}${para ? ` → ${para}` : ''} em ${decodeURIComponent(url).slice(0, 200)}`)
   }
 }
 
@@ -118,28 +162,182 @@ async function baixarPasta(request, remoto, local, total, raizLocal = local) {
   }
 }
 
+async function logado(request) {
+  await vez()
+  try {
+    const res = await request.get(`${SITE}/_api/web/currentuser?$select=Title`, {
+      headers: { Accept: 'application/json;odata=nometadata' },
+      maxRedirects: 0,
+    })
+    if (limitado(res)) pausar(res, 1)
+    return res.ok() ? (await res.json()).Title : null
+  } catch {
+    return null
+  }
+}
+
 async function aguardarLogin(context) {
   const page = context.pages()[0] ?? (await context.newPage())
   await page.goto(URL_LOGIN)
   log('Se a janela pedir, faça o login Microsoft. Aguardando até 15 min…')
   const limite = Date.now() + 15 * 60_000
   while (Date.now() < limite) {
-    try {
-      const res = await context.request.get(`${SITE}/_api/web/currentuser?$select=Title`, {
-        headers: { Accept: 'application/json;odata=nometadata' },
-        maxRedirects: 0,
-      })
-      if (res.ok()) {
-        log(`Logado como ${(await res.json()).Title}.`)
-        return
-      }
-    } catch {}
+    const usuario = await logado(context.request)
+    if (usuario) {
+      log(`Logado como ${usuario}.`)
+      return
+    }
     await espera(3000)
   }
   throw new Error('Login não concluído em 15 minutos.')
 }
 
+// Compara nomes de pasta ignorando acento, caixa e espaço repetido.
+const chave = (n) => n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toUpperCase()
+
+// Decide a pasta local de cada pasta da raiz. Duas pastas do SharePoint nunca
+// dividem a mesma pasta local: a segunda ganha " (2)".
+function destinosLocais(remotas) {
+  const oficial = new Map(
+    lerMapa().filter((r) => r.pasta_sharepoint).map((r) => [chave(r.pasta_sharepoint), nomeLocal(r.nome)]),
+  )
+  const noDisco = new Map(
+    (fs.existsSync(DESTINO) ? fs.readdirSync(DESTINO, { withFileTypes: true }) : [])
+      .filter((e) => e.isDirectory())
+      .map((e) => [chave(e.name), e.name]),
+  )
+  const usadas = new Set()
+  // As do mapa primeiro, para ficarem com a pasta que já existe.
+  return [...remotas]
+    .sort((a, b) => oficial.has(chave(b)) - oficial.has(chave(a)) || a.localeCompare(b))
+    .map((remota) => {
+      const base = oficial.get(chave(remota)) ?? nomeLocal(remota)
+      let nome = noDisco.get(chave(base)) ?? base
+      for (let n = 2; usadas.has(chave(nome)); n++) nome = `${base} (${n})`
+      usadas.add(chave(nome))
+      return { remota, local: nome }
+    })
+}
+
+async function baixarTudo(context) {
+  const { request } = context
+  let parar = '' // motivo para encerrar antes do fim
+  const resultados = []
+  const novoTotal = () => ({ faltam: 0, mudaram: 0, baixados: 0, pulados: 0, bytes: 0, erros: [] })
+
+  const falhou = async (total, onde, e) => {
+    // Só a 1ª linha: o "Call log" do Playwright traz os cookies de sessão.
+    const msg = e.message.split('\n')[0]
+    total.erros.push(`${onde}: ${msg}`)
+    log(`  ERRO ${onde}: ${msg.slice(0, 150)}`)
+    if (/continua limitando/.test(msg)) parar = 'O SharePoint não liberou o ritmo. Rode o mesmo comando mais tarde.'
+    else if (/HTTP (302|401|403)/.test(msg) && !(await logado(request)))
+      parar = 'A sessão Microsoft expirou. Rode o mesmo comando de novo: ele continua de onde parou.'
+  }
+
+  const arquivo = async (f, remoto, local, total) => {
+    const destino = path.join(local, nomeLocal(f.Name))
+    const tamanho = Number(f.Length)
+    const existe = fs.existsSync(destino)
+    if (existe && fs.statSync(destino).size === tamanho) {
+      total.pulados++
+      return
+    }
+    total.faltam++
+    if (existe) total.mudaram++
+    if (SIMULAR) {
+      total.bytes += tamanho
+      return
+    }
+    try {
+      const url = `${SITE}/_api/web/GetFileByServerRelativePath(decodedurl=@p)/$value?${alias(`${remoto}/${f.Name}`)}`
+      const corpo = await pedir(request, url, { binario: true })
+      fs.mkdirSync(local, { recursive: true })
+      fs.writeFileSync(destino, corpo)
+      total.baixados++
+      total.bytes += corpo.length
+    } catch (e) {
+      await falhou(total, path.relative(DESTINO, destino), e)
+    }
+  }
+
+  const pasta = async (remoto, local, total) => {
+    if (parar) return
+    let conteudo
+    try {
+      conteudo = await listar(request, remoto)
+    } catch (e) {
+      return falhou(total, path.relative(DESTINO, local), e)
+    }
+    if (!SIMULAR) fs.mkdirSync(local, { recursive: true })
+    for (const f of conteudo.Files ?? []) {
+      if (parar) return
+      await arquivo(f, remoto, local, total)
+    }
+    for (const d of conteudo.Folders ?? []) {
+      await pasta(`${remoto}/${d.Name}`, path.join(local, nomeLocal(d.Name)), total)
+    }
+  }
+
+  const { Folders = [], Files = [] } = await listar(request, RAIZ)
+  const fila = destinosLocais(Folders.map((d) => d.Name))
+  log(`Raiz do SharePoint: ${fila.length} pastas e ${Files.length} arquivos soltos.`)
+
+  const soltos = novoTotal()
+  for (const f of Files) await arquivo(f, RAIZ, DESTINO, soltos)
+  if (Files.length) resultados.push({ pasta_sharepoint: '(raiz)', pasta_local: '', ...soltos })
+
+  let proximo = 0
+  let feitos = 0
+  const trabalhar = async () => {
+    while (proximo < fila.length && !parar) {
+      const { remota, local } = fila[proximo++]
+      const total = novoTotal()
+      await pasta(`${RAIZ}/${remota}`, path.join(DESTINO, local), total)
+      feitos++
+      log(
+        `[${feitos}/${fila.length}] ${local}: ${SIMULAR ? `${total.faltam} faltam` : `${total.baixados} baixados`}, ` +
+          `${total.pulados} já existiam${total.erros.length ? `, ${total.erros.length} erros` : ''}`,
+      )
+      resultados.push({ pasta_sharepoint: remota, pasta_local: local, ...total })
+    }
+  }
+  try {
+    await Promise.all(Array.from({ length: PARALELO }, trabalhar))
+  } finally {
+    const cab = ['pasta_sharepoint', 'pasta_local', 'faltam', 'mudaram', 'baixados', 'pulados', 'bytes', 'erros']
+    const linhas = resultados
+      .sort((a, b) => a.pasta_sharepoint.localeCompare(b.pasta_sharepoint))
+      .map((r) => cab.map((c) => String(Array.isArray(r[c]) ? r[c].join(' | ') : r[c]).replace(/;/g, ',')).join(';'))
+    fs.writeFileSync(RELATORIO_TUDO, '\ufeff' + [cab.join(';'), ...linhas].join('\r\n') + '\r\n')
+    const soma = (k) => resultados.reduce((s, r) => s + (Array.isArray(r[k]) ? r[k].length : r[k]), 0)
+    const gb = (soma('bytes') / 1073741824).toFixed(2)
+    log(
+      (SIMULAR
+        ? `Simulação: ${soma('faltam')} arquivos a baixar (${gb} GB), dos quais ${soma('mudaram')} existem com tamanho diferente; `
+        : `Fim: ${soma('baixados')} arquivos baixados (${gb} GB), `) +
+        `${soma('pulados')} já existiam, ${soma('erros')} erros, ${feitos}/${fila.length} pastas. Relatório: ${RELATORIO_TUDO}`,
+    )
+    if (parar) log(parar)
+    if (parar || soma('erros')) process.exitCode = 1
+  }
+}
+
 async function main() {
+  if (TUDO && (SO || MODO_ASO)) throw new Error('--tudo não combina com --so nem com --modo-aso.')
+  if (SIMULAR && !TUDO) throw new Error('--simular só funciona junto com --tudo.')
+  if (TUDO) {
+    log(`Pasta inteira${SIMULAR ? ' (simulação)' : ''}; destino: ${DESTINO}`)
+    const context = await chromium.launchPersistentContext(PERFIL, { channel: 'msedge', headless: false })
+    try {
+      await aguardarLogin(context)
+      await baixarTudo(context)
+    } finally {
+      await context.close()
+    }
+    return
+  }
+
   let mapa = lerMapa()
   if (SO) mapa = mapa.filter((r) => SO.includes(r.matricula))
   log(`${mapa.length} colaboradores; destino: ${DESTINO}`)

@@ -128,6 +128,15 @@ export function textoParaCopiar(destino: Destino, m: Mensagem): string {
   return `${cabecalho.join("\n")}\n\n${m.corpo}`;
 }
 
+/**
+ * Abre o `mailto:` em outra guia: com o Outlook da web como leitor de e-mail do
+ * navegador, abrir na mesma guia tiraria o GIRO da tela. Se o navegador bloquear
+ * a guia nova, o link do aviso (`<EmailPronto>`) continua na tela.
+ */
+export function abrirEmail(href: string, janela: Pick<Window, "open"> = window): void {
+  janela.open(href, "_blank", "noopener");
+}
+
 export function prepararEmail(destino: Destino, m: Mensagem): EmailPronto {
   return {
     href: montarMailto(destino, m),
