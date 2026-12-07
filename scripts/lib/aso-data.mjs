@@ -191,19 +191,40 @@ export function decidirData({ texto, nome, hoje }, opcoes = {}) {
   return recusa("DATA: impressa sem ano no nome nem exames que a corroborem");
 }
 
+const MESES = ["JANEIRO", "FEVEREIRO", "MARCO", "ABRIL", "MAIO", "JUNHO", "JULHO", "AGOSTO", "SETEMBRO", "OUTUBRO", "NOVEMBRO", "DEZEMBRO"];
+// "01 DE FEVEREIRO DE 2023", "1º DE MARCO DE 2024" (texto já sem acento e maiúsculo).
+const POR_EXTENSO = new RegExp(`(?<!\\d)(\\d{1,2})\\s*[º°O]?\\s*DE\\s*(${MESES.join("|")})\\s*DE\\s*(20\\d\\d)(?!\\d)`, "g");
+
+/** Datas escritas por extenso; `localEData` quando vêm depois de "Cidade,". */
+function datasPorExtenso(linhas) {
+  return linhas.flatMap((linha, i) =>
+    [...linha.matchAll(POR_EXTENSO)].flatMap((m) => {
+      const d = Number(m[1]), mes = MESES.indexOf(m[2]) + 1, a = Number(m[3]);
+      if (!dataValida(d, mes, a)) return [];
+      return [{ iso: iso(a, mes, d), linha: i, localEData: /[A-Z]\s*,\s*$/.test(linha.slice(0, m.index)) }];
+    })
+  );
+}
+
+// Na AVP a emissão e o laudo SÃO a data procurada; documento de identidade e norma citada não.
+const LINHA_FORA_AVP = /NASC|VALID|IMPRESS|ASSINAD|VENCIMENTO|PROXIMO|ADMISS|\bRG\b|IDENTIDADE|\bCNH\b|RESOLUC|\bLEI\b|PORTARIA|DECRETO/;
+
 /**
- * Data da avaliação psicológica no texto do OCR, só como SUGESTÃO: vale quando
- * sobra exatamente uma data plausível (2015 até hoje, fora linhas de nascimento,
- * admissão, validade etc. e, se o nome traz um ano, desse ano). Senão, null.
+ * Data da avaliação psicológica no texto do OCR, só como SUGESTÃO. Vale a data de
+ * emissão ("Cidade, 01 de fevereiro de 2023" ou linha "emissão"); sem ela, a única
+ * data do documento. Sempre de 2015 até hoje e, se o nome traz um ano, desse ano.
+ * Em dúvida, null.
  */
 export function sugerirDataAvp({ texto, nome, hoje }) {
-  const linhas = texto.split(/\r?\n|\f/);
+  const linhas = texto.split(/\r?\n|\f/).map(normalizarNome);
   const anos = anosNoNome(nome);
-  const datas = new Set(
-    extrairDatas(texto)
-      .filter((d) => !LINHA_OUTRA_DATA.test(normalizarNome(linhas[d.linha] ?? "")))
-      .map((d) => d.iso)
-      .filter((d) => d >= "2015-01-01" && d <= hoje && (anos.length !== 1 || Number(d.slice(0, 4)) === anos[0]))
+  const candidatas = [...extrairDatas(texto), ...datasPorExtenso(linhas)].filter(
+    (d) =>
+      !LINHA_FORA_AVP.test(linhas[d.linha] ?? "") &&
+      d.iso >= "2015-01-01" && d.iso <= hoje &&
+      (anos.length !== 1 || Number(d.iso.slice(0, 4)) === anos[0])
   );
+  const emissao = candidatas.filter((d) => d.localEData || /EMISS|EMITID/.test(linhas[d.linha]));
+  const datas = new Set((emissao.length ? emissao : candidatas).map((d) => d.iso));
   return datas.size === 1 ? [...datas][0] : null;
 }

@@ -66,6 +66,27 @@ caso("AVP: data impressa única é a sugestão; nascimento não conta", () => {
   assert.equal(sugerirDataAvp({ texto: "AVALIAÇÃO PSICOLÓGICA\nData: 12/05/2026", nome: "AV PSIC.pdf", hoje }), "2026-05-12");
   assert.equal(sugerirDataAvp({ texto: "Data de nascimento: 03/02/1990\nCidade, 12/05/2026", nome: "AV PSIC 2026.pdf", hoje }), "2026-05-12");
 });
+caso("AVP: data de emissão por extenso depois da cidade", () => {
+  const sugere = (texto, nome = "AV PSIC.pdf") => sugerirDataAvp({ texto, nome, hoje: HOJE });
+  assert.equal(sugere("DECLARAÇÃO\nGovernador Valadares, 01 de fevereiro de 2023."), "2023-02-01");
+  assert.equal(sugere("Ipatinga/MG, 1º de março de 2024"), "2024-03-01");
+  assert.equal(sugere("Ipatinga - MG, 5 de MARCO de2024."), "2024-03-05");
+  assert.equal(sugere("Aplicação em 12 de maio de 2026"), "2026-05-12");
+});
+caso("AVP: a data de emissão vale mais que as outras datas do documento", () => {
+  const sugere = (texto) => sugerirDataAvp({ texto, nome: "AV PSIC.pdf", hoje: HOJE });
+  assert.equal(sugere("Entrevista em 10/01/2023\nGovernador Valadares, 12 de janeiro de 2023."), "2023-01-12");
+  assert.equal(sugere("Teste aplicado em 01/03/2024\nData de emissão: 05/03/2024"), "2024-03-05");
+  assert.equal(sugere("RG emitido em: 10/10/2018\nData: 12/05/2026"), "2026-05-12");
+  assert.equal(sugere("Conforme a Resolução CFP 06 de 29 de março de 2019\nData: 12/05/2026"), "2026-05-12");
+});
+caso("AVP: por extenso em dúvida também não sugere", () => {
+  const sugere = (texto, nome = "AV PSIC.pdf") => sugerirDataAvp({ texto, nome, hoje: HOJE });
+  assert.equal(sugere("Ipatinga, 10 de maio de 2024\nIpatinga, 12 de maio de 2025"), null);
+  assert.equal(sugere("Ipatinga, 01 de fevereiro de 2023", "AV PSIC 2026.pdf"), null);
+  assert.equal(sugere("Ipatinga, 31 de fevereiro de 2023"), null);
+  assert.equal(sugere("Data de nascimento: 3 de abril de 2018"), null);
+});
 caso("AVP: em dúvida não sugere", () => {
   const sugere = (texto, nome = "AV PSIC.pdf") => sugerirDataAvp({ texto, nome, hoje: HOJE });
   assert.equal(sugere("Entrevista em 10/05/2026\nTeste aplicado em 12/05/2026"), null);
