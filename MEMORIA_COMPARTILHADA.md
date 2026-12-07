@@ -1415,3 +1415,13 @@ Substitui o "A decidir" e o "Nada implementado" acima. Spec e plano em `docs/sup
 - Pendente: Matheus conferir a fila na tela publicada (título "Conferência de exames") e um ASO com a caixa marcada. Publicação na Vercel não verificada pelo Claude.
 - 07/12 (pedido de Matheus): a sugestão da AVP passou a ler data por extenso e a preferir a data de emissão ("Cidade, 1 de março de 2024" ou linha "emissão"); regra do ASO inalterada. OCR nas 236 conhecidas: de 205 certas, 3 erradas, 28 sem → 227, 3, 6. Sugestões das pendentes recalculadas (3 preenchidas; 26 pendentes, todas com data). Commitado e enviado para a `main` com ok de Matheus.
 - Pontos pequenos da revisão, não corrigidos: app sem a 0029 mostra fila vazia sem aviso; dá para escolher AVP para quem não exige (grava só histórico); resumo do sincronizar não conta AVP pulada; reabrir ignorado apaga quem ignorou; `--todos` enfileiraria todo o histórico de AVP; `sugerir-datas --limite` pequeno pode ficar tomado por AVPs; logs e `supabase/.temp/` fora do `.gitignore` (commitar arquivo por arquivo).
+
+## Vencidos com arquivo na pasta e atalho de atualização — 07/12/2026 (Claude)
+
+- Causa de vencidos com a conferência zerada: a sincronização só lia o que o download daquela rodada trazia; o baixado antes e nunca lido não chegava à fila.
+- Correção: sem `--novos`, `identificar-aso` soma aos recém-baixados os arquivos da pasta nunca lidos cujo PDF foi criado 30+ dias depois do último exame (`posteriorAoUltimo`; sem exame registrado, todos). Sem data de criação (foto) só entra se vier no download.
+- Atalho "Atualizar exames do GIRO" na Área de Trabalho → `scripts/atualizar-exames.cmd` (liga o Ollama se preciso e roda `aso:sincronizar`). O site não consegue ler a pasta; roda só neste computador.
+- Diagnóstico antes da correção (só totais): 14 ASOs vencidos, 11 com PDF recente nunca lido, 3 sem; 2 AVPs vencidas só com arquivos antigos; 2 sem registro sem pasta. OCR quase nunca lê a data desses ASOs: confirmação manual.
+- **Para depois (pedido de Matheus):** uma "geral em todos os documentos", só para administrador, para atualizar quando quiser. Não implementada; `--todos` encheria a fila com o histórico, então precisa de desenho.
+- Primeira rodada pelo atalho (07/12): 26 ASOs na conferência (20 com data sugerida, 6 sem), 0 falhas; 11 dos 14 vencidos têm arquivo na fila.
+- Commitado e enviado para a `main` em 07/12 com ok de Matheus.

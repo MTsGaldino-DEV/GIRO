@@ -3,7 +3,7 @@
 // Os textos são inventados; nenhum dado real.
 // Rodar: npm run teste:identificar-aso
 import assert from "node:assert/strict";
-import { acaoParaRepetido, anosNoNome, classificarExame, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
+import { acaoParaRepetido, anosNoNome, classificarExame, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
 import { ajustarAno, decidirSugestao, interpretarResposta, perguntaDe } from "./lib/aso-data-modelo.mjs";
 
 let falhas = 0;
@@ -205,6 +205,19 @@ caso("modelo: só sugere se o PDF foi criado de 0 a 45 dias depois", () => {
 });
 caso("modelo: texto fora do JSON ainda é lido", () => {
   assert.equal(interpretarResposta("A data é 21/01/2026.", "2026-12-02"), "2026-01-21");
+});
+
+caso("arquivo nunca lido: só entra o criado 30+ dias depois do último exame", () => {
+  const entra = (criadoEm, ultimo = "2025-11-20") => posteriorAoUltimo({ criadoEm, ultimo });
+  assert.equal(entra("2026-10-15"), true);
+  assert.equal(entra("2025-12-20"), true);
+  assert.equal(entra("2025-12-19"), false); // cópia do mesmo exame
+  assert.equal(entra("2024-11-20"), false);
+  assert.equal(entra(""), false); // sem data de criação não há como saber
+});
+caso("arquivo nunca lido: quem não tem exame registrado tem todos examinados", () => {
+  assert.equal(posteriorAoUltimo({ criadoEm: "", ultimo: undefined }), true);
+  assert.equal(posteriorAoUltimo({ criadoEm: "2019-01-01", ultimo: null }), true);
 });
 
 if (falhas) {

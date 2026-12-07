@@ -73,6 +73,19 @@ export function anosNoNome(nome) {
   return [...new Set(m)].filter((a) => a >= 2015 && a <= 2035);
 }
 
+const FOLGA_MESMO_EXAME_DIAS = 30; // digitalizações do exame já registrado saem logo depois dele
+
+/**
+ * Vale ler um arquivo que a rotina nunca leu? Só se o PDF foi criado bem depois do
+ * último exame registrado da pessoa; sem registro, todos valem. Sem esse corte, o
+ * histórico inteiro da pasta cairia na conferência.
+ */
+export function posteriorAoUltimo({ criadoEm, ultimo }) {
+  if (!ultimo) return true;
+  if (!criadoEm) return false;
+  return (Date.parse(criadoEm) - Date.parse(ultimo)) / 86400000 >= FOLGA_MESMO_EXAME_DIAS;
+}
+
 const dataValida = (d, m, a) => {
   const dt = new Date(Date.UTC(a, m - 1, d));
   return dt.getUTCFullYear() === a && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;

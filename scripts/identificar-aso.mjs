@@ -10,8 +10,9 @@
 //       antigo descartava)
 //
 // Entrada: os arquivos que `baixar-sharepoint.mjs` acabou de baixar
-// (`data/novos_sharepoint.csv`) ou, com --todos, todos os da pasta local que ainda
-// não estão em `aso_arquivos`. Só entram os que o NOME indica ser ASO ou AVP (ver
+// (`data/novos_sharepoint.csv`) mais os da pasta que nunca foram lidos e são mais
+// novos que o último exame da pessoa (`posteriorAoUltimo`); com --novos, só a lista;
+// com --todos, todos os que ainda não estão em `aso_arquivos`. Só entram os que o NOME indica ser ASO ou AVP (ver
 // `classificarExame`), nunca atestado ou documentação inicial. AVP só de quem exige
 // AVP, e sempre pendente: nada de AVP é gravado sem conferência.
 //
@@ -50,7 +51,8 @@ import { criarClienteAdmin } from "./lib/supabase.mjs";
 import { lerOcr } from "./lib/ocr-windows.mjs";
 import { dataCriacaoPdf, decidirSugestao, lerDataComModelo, verificarOllama, MODELO_PADRAO } from "./lib/aso-data-modelo.mjs";
 import {
-  acaoParaRepetido, anosNoNome, classificarExame, decidirData, extensaoDe, normalizarNome, sugerirDataAvp, unirPorConteudo,
+  acaoParaRepetido, anosNoNome, classificarExame, decidirData, extensaoDe, normalizarNome, posteriorAoUltimo, sugerirDataAvp,
+  unirPorConteudo,
 } from "./lib/aso-data.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -71,7 +73,7 @@ const pastaBase = valorDe(
 );
 const arquivoNovos = path.resolve(raiz, valorDe("--novos", "data/novos_sharepoint.csv"));
 const arquivoMapa = path.resolve(raiz, "data/mapa_sharepoint_211.csv");
-const arquivoJaAnexados = path.resolve(raiz, "data/importacao-documentos-aso.csv");
+const arquivosJaAnexados = ["data/importacao-documentos-aso.csv", "data/importacao-documentos-avp.csv"].map((f) => path.resolve(raiz, f));
 const arquivoRelatorio = path.resolve(raiz, "data/identificacao-aso.csv");
 
 const BUCKET = "asos";
@@ -79,6 +81,7 @@ const TAMANHO_MAXIMO = 8 * 1024 * 1024; // mesmo limite do envio pelo app (lib/s
 const TIPOS = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png" };
 const ORIGEM = "Importação: automação de ASO do SharePoint";
 const ASO = "ASO Periódico";
+const AVP = "Avaliação Psicossocial (AVP)";
 
 const csv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 const lerCsv = (arquivo) =>
@@ -96,8 +99,11 @@ const listarArquivos = (dir) =>
 
 const dataBR = (iso) => iso.split("-").reverse().join("/");
 
-/** Arquivos a examinar: caminhos relativos à pasta base ("NOME\\ASOS\\ASO 2026.pdf"). */
-function arquivosDeEntrada() {
+/**
+ * Arquivos a examinar: caminhos relativos à pasta base ("NOME\\ASOS\\ASO 2026.pdf").
+ * `nuncaLidos(relativos)` devolve, de todos os da pasta, os mais novos que o último exame.
+ */
+function arquivosDeEntrada(nuncaLidos) {
   const daPasta = () =>
     fs
       .readdirSync(pastaBase, { withFileTypes: true })
@@ -114,12 +120,14 @@ function arquivosDeEntrada() {
     );
   }
   if (todos) return daPasta();
-  if (!fs.existsSync(arquivoNovos)) {
-    console.error(`Lista de novos não encontrada: ${arquivoNovos}\nRode baixar-sharepoint.mjs antes ou use --todos / --novos <csv>.`);
+  const listaPedida = args.includes("--novos");
+  if (listaPedida && !fs.existsSync(arquivoNovos)) {
+    console.error(`Lista de novos não encontrada: ${arquivoNovos}`);
     process.exit(1);
   }
-  const [, ...linhas] = lerCsv(arquivoNovos);
-  return [...new Set(linhas.map((l) => l[1]).filter(Boolean))];
+  const baixados = fs.existsSync(arquivoNovos) ? lerCsv(arquivoNovos).slice(1).map((l) => l[1]).filter(Boolean) : [];
+  // Sem --novos, soma o que ficou para trás: baixado em outra rodada e nunca lido.
+  return [...new Set([...baixados, ...(listaPedida ? [] : nuncaLidos(daPasta()))])];
 }
 
 async function main() {
@@ -141,7 +149,7 @@ async function main() {
   const supabase = criarClienteAdmin();
 
   try {
-    const { rows: colabs } = await db.query("select id, matricula, nome, exige_avp from colaboradores");
+    const { rows: colabs } = await db.query("select id, matricula, nome, exige_avp, ativo from colaboradores");
     const porMatricula = new Map(colabs.map((c) => [c.matricula, c]));
     const porNome = new Map(colabs.map((c) => [normalizarNome(c.nome), c]));
     const colaboradorDaPasta = (pasta) => {
@@ -189,15 +197,35 @@ async function main() {
     const ultimoAso = new Map(ultimos.map((r) => [r.colaborador_id, r.d]));
 
     // ---- 1. Seleção: candidatos por nome, pessoa pela pasta, hash, idempotência.
-    const jaAnexados = fs.existsSync(arquivoJaAnexados)
-      ? new Set(lerCsv(arquivoJaAnexados).slice(1).map((l) => l[4]))
-      : new Set();
+    const jaAnexados = new Set(
+      arquivosJaAnexados.filter((f) => fs.existsSync(f)).flatMap((f) => lerCsv(f).slice(1).map((l) => l[4]))
+    );
+
+    // Data do último exame de cada pessoa, por tipo: corte do que ficou sem leitura.
+    const { rows: datas } = await db.query(
+      `select e.colaborador_id, t.nome, max(coalesce(e.data_realizado, e.data_documento))::text as d
+         from eventos_requisito e join tipos_requisito t on t.id = e.tipo_requisito_id
+        where t.nome in ($1, $2) group by 1, 2`,
+      [ASO, AVP]
+    );
+    const ultimoPorTipo = new Map(datas.map((r) => [`${r.colaborador_id}:${r.nome === ASO ? "aso" : "avp"}`, r.d]));
+    const nuncaLidos = (relativos) =>
+      relativos.filter((relativo) => {
+        const { tipo: exame } = classificarExame(relativo);
+        if (!exame || jaAnexados.has(relativo)) return false;
+        const colab = colaboradorDaPasta(relativo.split(/[\\/]/)[0]);
+        if (!colab?.ativo || (exame === "avp" && !colab.exige_avp)) return false;
+        return posteriorAoUltimo({
+          criadoEm: dataCriacaoPdf(path.join(pastaBase, relativo)),
+          ultimo: ultimoPorTipo.get(`${colab.id}:${exame}`),
+        });
+      });
     const cont = {
       examinados: 0, outros: 0, sem_pessoa: 0, ja_anexados: 0, ja_registrados: 0, inexistentes: 0,
       avp: 0, avp_nao_exigida: 0, avp_sem_migracao: 0, reclassificados: 0, reabertos: 0,
     };
     const candidatos = [];
-    for (const relativo of arquivosDeEntrada()) {
+    for (const relativo of arquivosDeEntrada(nuncaLidos)) {
       cont.examinados++;
       const { tipo: exame } = classificarExame(relativo);
       if (!exame) { cont.outros++; continue; }
