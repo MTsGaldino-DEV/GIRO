@@ -29,15 +29,17 @@ async function main() {
   if (problema) throw new Error(problema);
   const supabase = criarClienteAdmin();
 
-  const { data: fila, error } = await supabase
+  const { data: linhas, error } = await supabase
     .from("aso_arquivos")
-    .select("id, storage_path, nome_arquivo")
+    .select("*")
     .eq("situacao", "pendente")
     .eq("motivo", "data_nao_lida")
     .is("data_sugerida", null)
     .order("criado_em")
     .limit(limite);
   if (error) throw new Error(error.message);
+  // "*" porque a coluna tipo só existe depois da 0029. AVP tem leitura própria.
+  const fila = linhas.filter((l) => l.tipo !== "avp");
   console.log(`${fila.length} ASOs na fila sem data sugerida; modelo ${MODELO_PADRAO}.`);
   if (!fila.length) return;
 

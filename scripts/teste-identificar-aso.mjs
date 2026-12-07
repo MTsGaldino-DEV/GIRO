@@ -3,8 +3,8 @@
 // Os textos são inventados; nenhum dado real.
 // Rodar: npm run teste:identificar-aso
 import assert from "node:assert/strict";
-import { anosNoNome, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas } from "./lib/aso-data.mjs";
-import { ajustarAno, decidirSugestao, interpretarResposta } from "./lib/aso-data-modelo.mjs";
+import { acaoParaRepetido, anosNoNome, classificarExame, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
+import { ajustarAno, decidirSugestao, interpretarResposta, perguntaDe } from "./lib/aso-data-modelo.mjs";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -36,6 +36,49 @@ caso("filtro: palavras que apenas contêm 'aso' não valem; formato fora do acei
   assert.equal(cand("CERTIFICADOS/NR10 2026.pdf"), false);
 });
 
+caso("classificar: AVP vence ASO no nome", () => {
+  for (const p of ["ASOS/AV PSIC 2026.pdf", "ASOS/ASO -PSIC FULANO.pdf", "ASOS/AV. PSIC 2022.pdf", "AVP 2026.jpg", "X/AVALIACAO_PSICOLOGICA.pdf", "ASOS/ASO PISC FULANO.pdf", "PSICOSSOCIAL.pdf"])
+    assert.equal(classificarExame(p).tipo, "avp", p);
+  assert.equal(classificarExame("ASOS/ASO 2026.pdf").tipo, "aso");
+});
+caso("classificar: documentação inicial, atestado, formato e nome alheio ficam fora", () => {
+  for (const p of ["DOCUMENTAÇÃO INICIAL/AV PSIC.pdf", "ATESTADOS/ATESTADO MÉDICO.pdf", "ASOS/AV PSIC 2026.docx", "CERTIFICADOS/NR10.pdf"])
+    assert.equal(classificarExame(p).tipo, null, p);
+});
+caso("repetido: só ASO que reaparece como AVP muda algo", () => {
+  assert.equal(acaoParaRepetido({ tipo: "aso", situacao: "pendente" }, "avp"), "mudar_tipo");
+  assert.equal(acaoParaRepetido({ tipo: "aso", situacao: "ignorado" }, "avp"), "reabrir");
+  for (const [tipo, situacao, novo] of [["aso", "resolvido", "avp"], ["aso", "importado", "avp"], ["avp", "ignorado", "avp"], ["avp", "pendente", "aso"], ["aso", "ignorado", "aso"]])
+    assert.equal(acaoParaRepetido({ tipo, situacao }, novo), "pular", `${tipo}/${situacao}/${novo}`);
+});
+
+caso("mesmo conteúdo como ASO e AVP: fica só a AVP, em qualquer ordem", () => {
+  const a = { colabId: 1, hash: "h", tipo: "aso" };
+  const v = { colabId: 1, hash: "h", tipo: "avp" };
+  assert.deepEqual(unirPorConteudo([a, v]), [v]);
+  assert.deepEqual(unirPorConteudo([v, a]), [v]);
+  assert.equal(unirPorConteudo([a, { ...a, colabId: 2 }, { ...a, hash: "i" }]).length, 3);
+  assert.equal(unirPorConteudo([{ colabId: 1, tipo: "aso" }, { colabId: 1, tipo: "aso" }]).length, 2); // sem hash não une
+});
+
+caso("AVP: data impressa única é a sugestão; nascimento não conta", () => {
+  const hoje = HOJE;
+  assert.equal(sugerirDataAvp({ texto: "AVALIAÇÃO PSICOLÓGICA\nData: 12/05/2026", nome: "AV PSIC.pdf", hoje }), "2026-05-12");
+  assert.equal(sugerirDataAvp({ texto: "Data de nascimento: 03/02/1990\nCidade, 12/05/2026", nome: "AV PSIC 2026.pdf", hoje }), "2026-05-12");
+});
+caso("AVP: em dúvida não sugere", () => {
+  const sugere = (texto, nome = "AV PSIC.pdf") => sugerirDataAvp({ texto, nome, hoje: HOJE });
+  assert.equal(sugere("Entrevista em 10/05/2026\nTeste aplicado em 12/05/2026"), null);
+  assert.equal(sugere("Data: 12/05/2025", "AV PSIC 2026.pdf"), null);
+  assert.equal(sugere("Data: 12/05/2027"), null);
+  assert.equal(sugere("sem data nenhuma"), null);
+});
+
+caso("modelo: a AVP tem pergunta própria", () => {
+  assert.match(perguntaDe("avp"), /avaliação psicológica/i);
+  assert.match(perguntaDe("aso"), /Saúde Ocupacional/);
+  assert.equal(perguntaDe(), perguntaDe("aso"));
+});
 caso("anos no nome: 4 dígitos soltos", () => {
   assert.deepEqual(anosNoNome("ASO 2026.pdf"), [2026]);
   assert.deepEqual(anosNoNome("ASO RT 2025 (2).pdf"), [2025]);

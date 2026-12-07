@@ -5,7 +5,13 @@ import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirOperador } from "@/lib/perfil";
 import { hojeIso } from "@/lib/dominio";
-import { ehResultadoAso, validarDataConferencia } from "@/lib/conferencia-aso";
+import {
+  ehResultadoAso,
+  ehTipoExame,
+  mensagemRegistrado,
+  requisitoDoTipo,
+  validarDataConferencia,
+} from "@/lib/conferencia-aso";
 import { buscarDestinoQsms } from "@/lib/configuracoes";
 import { emailCancelarAgendamento, prepararEmail, type EmailPronto } from "@/lib/email-qsms";
 
@@ -26,35 +32,38 @@ interface ItemComAgendamento {
   cargo: string | null;
   polo: string | null;
   local: string | null;
+  requisito: string;
 }
 
-const COLUNAS_AGENDAMENTO = "item_id, etapa, data_agendada, nome, matricula, cargo, polo, local";
+const COLUNAS_AGENDAMENTO = "item_id, etapa, data_agendada, nome, matricula, cargo, polo, local, requisito";
 
 /**
- * Item aberto do ASO do colaborador do arquivo, lido ANTES da RPC: depois dela o
- * item pode estar concluído e a view não o traz mais. `null` se não há item, se
- * ele não está numa etapa com o QSMS ou se a leitura falha (a confirmação não
- * depende dela).
+ * Itens abertos, dos requisitos que serão gravados, que estão numa etapa com o
+ * QSMS. Lidos ANTES da RPC: depois dela o item pode estar concluído e a view não
+ * o traz mais. Vazio se a leitura falha (a confirmação não depende dela).
  */
-async function itemComAgendamento(supabase: Supabase, arquivoId: string): Promise<ItemComAgendamento | null> {
+async function itensComAgendamento(
+  supabase: Supabase,
+  arquivoId: string,
+  requisitos: string[]
+): Promise<ItemComAgendamento[]> {
   try {
     const { data: arquivo } = await supabase
       .from("aso_arquivos")
       .select("colaborador_id")
       .eq("id", arquivoId)
       .maybeSingle();
-    if (!arquivo?.colaborador_id) return null;
+    if (!arquivo?.colaborador_id) return [];
 
-    const { data: item } = await supabase
+    const { data: itens } = await supabase
       .from("vw_itens_abertos")
       .select(COLUNAS_AGENDAMENTO)
       .eq("colaborador_id", arquivo.colaborador_id)
-      .eq("requisito", "ASO Periódico")
-      .in("etapa", ETAPAS_COM_AGENDAMENTO)
-      .maybeSingle();
-    return (item as ItemComAgendamento | null) ?? null;
+      .in("requisito", requisitos)
+      .in("etapa", ETAPAS_COM_AGENDAMENTO);
+    return (itens as ItemComAgendamento[] | null) ?? [];
   } catch {
-    return null;
+    return [];
   }
 }
 
@@ -77,16 +86,17 @@ async function agendamentoEncerrado(supabase: Supabase, item: ItemComAgendamento
   }
 }
 
-/** E-mail "Avisar QSMS" (cancelar o agendamento). `null` se a montagem falhar: o ASO já foi registrado. */
-async function emailAvisarQsms(supabase: Supabase, item: ItemComAgendamento): Promise<EmailPronto | null> {
+/** E-mail "Avisar QSMS" (cancelar o agendamento). `null` se a montagem falhar: o exame já foi registrado. */
+async function emailAvisarQsms(supabase: Supabase, itens: ItemComAgendamento[]): Promise<EmailPronto | null> {
   try {
     const destino = await buscarDestinoQsms(supabase);
-    const dataCombinada = item.etapa === "agendado" ? item.data_agendada : null;
+    const item = itens[0];
+    const dataCombinada = itens.find((i) => i.etapa === "agendado")?.data_agendada ?? null;
     return prepararEmail(
       destino,
       emailCancelarAgendamento(
         { nome: item.nome, matricula: item.matricula, cargo: item.cargo, polo: item.polo, local: item.local },
-        ["ASO periódico"],
+        itens.map((i) => (i.requisito === "ASO Periódico" ? "ASO periódico" : "avaliação psicológica")),
         dataCombinada
       )
     );
@@ -98,7 +108,9 @@ async function emailAvisarQsms(supabase: Supabase, item: ItemComAgendamento): Pr
 const esquemaConfirmar = z.object({
   arquivo_id: z.string().uuid("Arquivo inválido."),
   data_documento: z.string(),
-  resultado: z.string().refine(ehResultadoAso, "Escolha o resultado do ASO."),
+  resultado: z.string().refine(ehResultadoAso, "Escolha o resultado do exame."),
+  tipo: z.string().refine(ehTipoExame, "Escolha o tipo do exame."),
+  tambem_avp: z.boolean(),
 });
 
 /**
@@ -125,22 +137,28 @@ export async function confirmarAsoConferencia(_anterior: Acao | null, formData: 
     arquivo_id: formData.get("arquivo_id"),
     data_documento: String(formData.get("data_documento") ?? ""),
     resultado: formData.get("resultado") ?? "apto",
+    tipo: formData.get("tipo"),
+    tambem_avp: formData.get("tambem_avp") === "on",
   });
   if (!analise.success) {
     return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
   }
-  const { arquivo_id, data_documento, resultado } = analise.data;
+  const { arquivo_id, data_documento, resultado, tipo, tambem_avp } = analise.data;
 
   const erroData = validarDataConferencia(data_documento, hojeIso());
   if (erroData) return { ok: false, erro: erroData };
 
   const supabase = await criarClienteServidor();
   // Antes da RPC: ela pode concluir o item aberto e tirá-lo da view.
-  const comAgendamento = await itemComAgendamento(supabase, arquivo_id);
+  const requisitos: string[] = [requisitoDoTipo(tipo)];
+  if (tambem_avp) requisitos.push(requisitoDoTipo("avp"));
+  const comAgendamento = await itensComAgendamento(supabase, arquivo_id, requisitos);
   const { error } = await supabase.rpc("fn_confirmar_aso_conferencia", {
     p_arquivo_id: arquivo_id,
     p_data_documento: data_documento,
     p_resultado: resultado,
+    p_tipo: tipo,
+    p_tambem_avp: tambem_avp,
   });
   if (error) return { ok: false, erro: mensagemDeErro(error) };
 
@@ -154,15 +172,20 @@ export async function confirmarAsoConferencia(_anterior: Acao | null, formData: 
 
   revalidar();
 
-  if (comAgendamento && (await agendamentoEncerrado(supabase, comAgendamento))) {
-    const email = await emailAvisarQsms(supabase, comAgendamento);
+  const registrado = mensagemRegistrado(tipo, tambem_avp);
+  const encerrados: ItemComAgendamento[] = [];
+  for (const item of comAgendamento) {
+    if (await agendamentoEncerrado(supabase, item)) encerrados.push(item);
+  }
+  if (encerrados.length) {
+    const email = await emailAvisarQsms(supabase, encerrados);
     return {
       ok: true,
-      mensagem: "ASO registrado. Havia agendamento em andamento com o QSMS. Avise o QSMS para cancelar.",
+      mensagem: `${registrado} Havia agendamento em andamento com o QSMS. Avise o QSMS para cancelar.`,
       ...(email ? { email } : {}),
     };
   }
-  return { ok: true, mensagem: "ASO registrado." };
+  return { ok: true, mensagem: registrado };
 }
 
 export async function ignorarAsoConferencia(_anterior: Acao | null, formData: FormData): Promise<Acao> {

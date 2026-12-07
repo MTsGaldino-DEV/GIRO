@@ -1390,3 +1390,25 @@ escolheu testar duas medidas baratas primeiro:
   - código morto (actions antigas em `app/(app)/qsms/acoes.ts`, `registrarComunicacaoCemig`, `agruparPorColaborador`);
   - o texto "Concluído pela conferência de ASO." também aparece no item do próximo ciclo;
   - o botão "Cobrar QSMS" se repete em cada linha do mesmo colaborador.
+
+## Leitor de ASO parado — 07/12/2026 (Claude)
+
+- Causas: `node_modules` estava vazio (nenhum script rodava) e o servidor do Ollama estava desligado. Corrigido com `npm ci` e abrindo o app do Ollama; nenhum código mudou.
+- Verificado: `teste:identificar-aso` passou; `sugerir-datas-aso.mjs --simular` leu com o modelo (121 s, sem erro, sem sugestão). Fila: 16 pendentes (13 com data do modelo, 1 do OCR, 2 sem).
+- Atenção: só ~1 GB de RAM livre no uso normal; a leitura roda, mas lenta.
+- Pendente: conferir a fila na aba; decidir se os scripts passam a ligar o Ollama sozinhos.
+- 07/12: Matheus rodou `npm run aso:sincronizar` completo: 10 arquivos baixados, 1 ASO novo, leitor local sugeriu a data (121 s), 0 falhas. Fluxo confirmado de ponta a ponta.
+- 07/12: uma pendência com nome de ASO era na verdade AVP: mesmo conteúdo (SHA-256) de um arquivo "AV PSIC"; a DP renomeou no SharePoint e a cópia antiga ficou no disco. Filtro de nome está certo. A decidir com Matheus: sincronização também ler AVP.
+- 07/12: Matheus aprovou incluir AVP na mesma sincronização/conferência. Análise: 230 que exigem AVP, última AVP no mesmo dia do ASO em 84 e até 7 dias em 23; há caso com AVP nova em arquivo "ASO -PSIC" descartado pelo filtro e GIRO ainda com a de 2022. A decidir: como usar o campo "Av. Psicológica" impresso no ASO. Atenção no desenho: `unique (colaborador_id, hash_sha256)` impede reentrada de arquivo renomeado/ignorado. Nada implementado.
+
+## AVP na conferência de exames — 07/12/2026 (Claude)
+
+Substitui o "A decidir" e o "Nada implementado" acima. Spec e plano em `docs/superpowers/{specs,plans}/2026-12-07-avp-na-conferencia*`.
+
+- Decisão de Matheus: o "Av. Psicológica" impresso no ASO não é lido; na conferência há a caixa "Este ASO também registra a avaliação psicológica" (desmarcada, só para ASO apto de quem exige AVP).
+- Tela virou "Conferência de exames", com tipo (ASO/AVP) trocável. A sincronização classifica pelo nome; AVP só para quem exige, sempre pendente.
+- Leitor da data da AVP: OCR passou (50 certas, 2 erradas, 8 sem, em 60). Ollama NÃO passou nos casos sem OCR (8 certas, 3 erradas, 4 sem, em 15) e segue só para ASO. Medir de novo com `scripts/validar-avp.mjs [--modelo]`.
+- Migration 0029 aplicada em 07/12 (`teste:avp` 18/18, `teste:acompanhamento` 128/128). Não reaplicar 0027/0028 sozinhas.
+- 07/12: com ok de Matheus, assunto do e-mail de cancelamento passou a nomear o exame (`teste:email-qsms`) e o app foi commitado e enviado para a `main`. Antes de rodar `aso:sincronizar`, conferir que a tela publicada se chama "Conferência de exames" (a antiga mostraria AVP como ASO).
+- Pendente depois de publicar: `identificar-aso --recuperar-avp 2026-11-05` (simulação: 54 examinados, 51 AVPs, 1 reaberto, 0 falhas) e conferência de um caso de cada na tela.
+- Pontos pequenos da revisão, não corrigidos: app sem a 0029 mostra fila vazia sem aviso; dá para escolher AVP para quem não exige (grava só histórico); resumo do sincronizar não conta AVP pulada; reabrir ignorado apaga quem ignorou; `--todos` enfileiraria todo o histórico de AVP; `sugerir-datas --limite` pequeno pode ficar tomado por AVPs; logs e `supabase/.temp/` fora do `.gitignore` (commitar arquivo por arquivo).

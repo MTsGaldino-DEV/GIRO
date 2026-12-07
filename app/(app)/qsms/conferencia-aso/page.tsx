@@ -2,12 +2,12 @@ import type { Metadata } from "next";
 import { exigirOperador } from "@/lib/perfil";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { urlAssinada } from "@/lib/storage";
-import { rotuloMotivo } from "@/lib/conferencia-aso";
+import { rotuloMotivo, type TipoExame } from "@/lib/conferencia-aso";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
 import { Vazio } from "@/components/aviso";
 import { LinhaConferencia, ProvedorAvisoConferencia, type ArquivoConferencia } from "@/components/conferencia-aso/linha-conferencia";
 
-export const metadata: Metadata = { title: "Conferência de ASO" };
+export const metadata: Metadata = { title: "Conferência de exames" };
 export const dynamic = "force-dynamic";
 
 /** Quantas linhas a tela carrega de uma vez; o contador mostra o total real. */
@@ -19,8 +19,9 @@ interface LinhaBruta {
   storage_path: string;
   data_sugerida: string | null;
   motivo: string | null;
+  tipo: TipoExame;
   criado_em: string;
-  colaboradores: { nome: string; matricula: number } | null;
+  colaboradores: { nome: string; matricula: number; exige_avp: boolean } | null;
 }
 
 export default async function PaginaConferenciaAso() {
@@ -30,7 +31,7 @@ export default async function PaginaConferenciaAso() {
   const { data, count } = await supabase
     .from("aso_arquivos")
     .select(
-      "id, nome_arquivo, storage_path, data_sugerida, motivo, criado_em, colaboradores(nome, matricula)",
+      "id, nome_arquivo, storage_path, data_sugerida, motivo, tipo, criado_em, colaboradores(nome, matricula, exige_avp)",
       { count: "exact" }
     )
     .eq("situacao", "pendente")
@@ -46,6 +47,8 @@ export default async function PaginaConferenciaAso() {
       colaborador: l.colaboradores?.nome ?? "Colaborador não encontrado",
       matricula: l.colaboradores?.matricula ?? null,
       nomeArquivo: l.nome_arquivo,
+      tipo: l.tipo,
+      exigeAvp: l.colaboradores?.exige_avp ?? false,
       caminho: l.storage_path,
       url: await urlAssinada(supabase, l.storage_path),
       dataSugerida: l.data_sugerida,
@@ -57,8 +60,8 @@ export default async function PaginaConferenciaAso() {
   return (
     <div className="max-w-[1280px] mx-auto">
       <CabecalhoPagina
-        titulo="Conferência de ASO"
-        descricao="Arquivos que a automação não conseguiu ler sozinha. Confira a data no documento e confirme."
+        titulo="Conferência de exames"
+        descricao="ASOs e avaliações psicológicas que aguardam conferência. Confira o tipo e a data no documento e confirme."
       />
 
       <ProvedorAvisoConferencia>

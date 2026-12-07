@@ -13,23 +13,58 @@ export const normalizarNome = (s) =>
 const EXTENSOES = ["pdf", "jpg", "jpeg", "png"];
 export const extensaoDe = (nome) => nome.split(".").pop().toLowerCase();
 
-// Documentos que não são o ASO do trabalhador, mesmo com "ASO" no caminho.
-const EXCLUIR = /\b(PSIC\w*|PISC\w*|AVP|AV PSIC\w*|AVALIACAO PSICOLOGICA|PSICOSSOCIAL|DOCUMENTACAO INICIAL)\b|ATESTADO MEDICO(?! DE SAUDE)/;
+// Documentos que não são ASO nem AVP, mesmo com "ASO" no caminho.
+const EXCLUIR = /\bDOCUMENTACAO INICIAL\b|ATESTADO MEDICO(?! DE SAUDE)/;
+const E_AVP = /\b(PSIC\w*|PISC\w*|AVP|AVALIACAO PSICOLOGICA|PSICOSSOCIAL)\b/;
 const E_ASO = /(^|[^A-Z])(ASOS?|ATESTADO (MEDICO )?DE SAUDE OCUPACIONAL)(?=[^A-Z]|$)/;
 
 /**
- * O arquivo parece um ASO? `relativo` é o caminho dentro da pasta da pessoa
- * ("ASOS\ASO 2026.pdf"): o nome decide; a pasta só serve para excluir.
+ * Que exame o arquivo parece ser? `relativo` é o caminho dentro da pasta da pessoa
+ * ("ASOS\ASO 2026.pdf"): o nome decide; a pasta só serve para excluir. Avaliação
+ * psicológica vence ASO: "ASO -PSIC FULANO.pdf" é a AVP. A tela de conferência
+ * deixa trocar o tipo quando o nome engana.
  */
-export function ehCandidatoAso(relativo) {
+export function classificarExame(relativo) {
   const partes = relativo.split(/[\\/]/);
   const nome = partes[partes.length - 1];
-  if (!EXTENSOES.includes(extensaoDe(nome))) return { candidato: false, motivo: "formato fora do aceito" };
+  if (!EXTENSOES.includes(extensaoDe(nome))) return { tipo: null, motivo: "formato fora do aceito" };
   const n = normalizarNome(nome.replace(/\.[^.]+$/, "").replace(/[_\-.]+/g, " "));
   const pastas = normalizarNome(partes.slice(0, -1).join(" / ").replace(/[_\-.]+/g, " "));
-  if (EXCLUIR.test(n) || /DOCUMENTACAO INICIAL/.test(pastas)) return { candidato: false, motivo: "não é ASO (avaliação psicológica, atestado ou documentação inicial)" };
-  if (!E_ASO.test(n)) return { candidato: false, motivo: "nome não indica ASO" };
-  return { candidato: true };
+  if (EXCLUIR.test(n) || /DOCUMENTACAO INICIAL/.test(pastas)) return { tipo: null, motivo: "atestado ou documentação inicial" };
+  if (E_AVP.test(n)) return { tipo: "avp" };
+  if (E_ASO.test(n)) return { tipo: "aso" };
+  return { tipo: null, motivo: "nome não indica ASO nem avaliação psicológica" };
+}
+
+/** O arquivo parece um ASO? */
+export const ehCandidatoAso = (relativo) => ({ candidato: classificarExame(relativo).tipo === "aso" });
+
+/**
+ * O mesmo conteúdo da mesma pessoa já está em aso_arquivos. Só há o que fazer
+ * quando um arquivo tratado como ASO reaparece com nome de AVP (renomeado na
+ * origem): pendente muda de tipo; ignorado volta para a fila.
+ */
+export function acaoParaRepetido(registro, tipoNovo) {
+  if (registro.tipo !== "aso" || tipoNovo !== "avp") return "pular";
+  if (registro.situacao === "pendente") return "mudar_tipo";
+  return registro.situacao === "ignorado" ? "reabrir" : "pular";
+}
+
+/**
+ * Um item por pessoa e conteúdo (a mesma cópia em duas pastas ou com dois nomes);
+ * entre nomes de ASO e de AVP, vale o de AVP. Sem hash não há como comparar.
+ */
+export function unirPorConteudo(itens) {
+  const porChave = new Map();
+  const saida = [];
+  for (const item of itens) {
+    if (!item.hash) { saida.push(item); continue; }
+    const chave = `${item.colabId}:${item.hash}`;
+    const i = porChave.get(chave);
+    if (i === undefined) porChave.set(chave, saida.push(item) - 1);
+    else if (item.tipo === "avp" && saida[i].tipo !== "avp") saida[i] = item;
+  }
+  return saida;
 }
 
 /** Anos (2015-2035) soltos no nome do arquivo; "ASO2026" também conta. */
@@ -154,4 +189,21 @@ export function decidirData({ texto, nome, hoje }, opcoes = {}) {
     return { aceita: true, data, motivo: `${origem} e ${minimoExames}+ datas de exames coerentes` };
   }
   return recusa("DATA: impressa sem ano no nome nem exames que a corroborem");
+}
+
+/**
+ * Data da avaliação psicológica no texto do OCR, só como SUGESTÃO: vale quando
+ * sobra exatamente uma data plausível (2015 até hoje, fora linhas de nascimento,
+ * admissão, validade etc. e, se o nome traz um ano, desse ano). Senão, null.
+ */
+export function sugerirDataAvp({ texto, nome, hoje }) {
+  const linhas = texto.split(/\r?\n|\f/);
+  const anos = anosNoNome(nome);
+  const datas = new Set(
+    extrairDatas(texto)
+      .filter((d) => !LINHA_OUTRA_DATA.test(normalizarNome(linhas[d.linha] ?? "")))
+      .map((d) => d.iso)
+      .filter((d) => d >= "2015-01-01" && d <= hoje && (anos.length !== 1 || Number(d.slice(0, 4)) === anos[0]))
+  );
+  return datas.size === 1 ? [...datas][0] : null;
 }

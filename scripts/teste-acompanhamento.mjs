@@ -157,6 +157,15 @@ async function main() {
         : "0028 já está aplicada no banco.\n"
     );
 
+    // A 0029 troca a fn_confirmar_aso_conferencia: os casos da conferência abaixo
+    // valem contra a função nova.
+    await aplicarSePendente(
+      client,
+      "0029_avp_conferencia.sql",
+      `select exists(select 1 from information_schema.columns
+         where table_schema = 'public' and table_name = 'aso_arquivos' and column_name = 'tipo') as aplicada`
+    );
+
     // ---- cenário -----------------------------------------------------------
     const colab = async (matricula) => {
       const { rows } = await client.query(

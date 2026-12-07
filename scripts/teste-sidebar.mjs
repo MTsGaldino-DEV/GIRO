@@ -53,9 +53,9 @@ function rotulosDoMenu(papel) {
   return rotulos;
 }
 
-caso("menu: supervisor vê Conferência de ASO e Cadastros", () => {
+caso("menu: supervisor vê Conferência de exames e Cadastros", () => {
   const rotulos = rotulosDoMenu("supervisor");
-  assert.ok(rotulos.includes("Conferência de ASO"));
+  assert.ok(rotulos.includes("Conferência de exames"));
   assert.ok(rotulos.includes("Cadastros"));
   assert.ok(rotulos.includes("Gestão"));
 });

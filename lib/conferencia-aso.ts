@@ -1,5 +1,5 @@
-// Regras puras da tela "Conferência de ASO" (sem banco, sem Next): validação da
-// data digitada, rótulos de motivo e de resultado. Testado em
+// Regras puras da tela "Conferência de exames" (ASO e AVP; sem banco, sem Next):
+// validação da data digitada, tipo de exame, rótulos de motivo e de resultado. Testado em
 // scripts/teste-conferencia-aso.mjs.
 
 export type ResultadoAso = "apto" | "apto_com_restricao" | "inapto";
@@ -9,6 +9,35 @@ export const RESULTADOS_ASO: { valor: ResultadoAso; rotulo: string }[] = [
   { valor: "apto_com_restricao", rotulo: "Apto com restrição" },
   { valor: "inapto", rotulo: "Inapto" },
 ];
+
+export type TipoExame = "aso" | "avp";
+
+export const TIPOS_EXAME: { valor: TipoExame; rotulo: string }[] = [
+  { valor: "aso", rotulo: "ASO" },
+  { valor: "avp", rotulo: "Avaliação psicológica" },
+];
+
+export function ehTipoExame(valor: unknown): valor is TipoExame {
+  return TIPOS_EXAME.some((t) => t.valor === valor);
+}
+
+/** Nome do requisito no banco (tipos_requisito.nome). */
+export function requisitoDoTipo(tipo: TipoExame): "ASO Periódico" | "Avaliação Psicossocial (AVP)" {
+  return tipo === "aso" ? "ASO Periódico" : "Avaliação Psicossocial (AVP)";
+}
+
+/**
+ * "Este ASO também registra a avaliação psicológica": só para ASO apto de quem
+ * exige AVP. Mesma regra da fn_confirmar_aso_conferencia (0029).
+ */
+export function podeMarcarAvp(a: { tipo: TipoExame; exigeAvp: boolean; resultado: string }): boolean {
+  return a.tipo === "aso" && a.exigeAvp && a.resultado !== "inapto";
+}
+
+export function mensagemRegistrado(tipo: TipoExame, tambemAvp: boolean): string {
+  if (tipo === "avp") return "Avaliação psicológica registrada.";
+  return tambemAvp ? "ASO e avaliação psicológica registrados." : "ASO registrado.";
+}
 
 /** Mesma data mínima de registrarAsoRetroativo: ASO de 2015 é quase sempre ano digitado errado. */
 export const DATA_MINIMA_ASO = "2000-01-01";
@@ -26,8 +55,8 @@ function dataDeCalendario(iso: string): boolean {
  * fuso de São Paulo) para a função continuar pura.
  */
 export function validarDataConferencia(data: string, hoje: string): string | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !dataDeCalendario(data)) return "Informe a data do ASO.";
-  if (data > hoje) return "A data do ASO não pode estar no futuro.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || !dataDeCalendario(data)) return "Informe a data do exame.";
+  if (data > hoje) return "A data do exame não pode estar no futuro.";
   if (data < DATA_MINIMA_ASO) return "Data anterior a 2000 — confira o ano.";
   return null;
 }
@@ -41,6 +70,8 @@ export function rotuloMotivo(motivo: string | null | undefined): string {
       return "O arquivo tem datas diferentes e a automação não soube qual vale.";
     case "data_sugerida_modelo":
       return "Data sugerida pelo leitor local (manuscrita): confira no arquivo antes de confirmar.";
+    case "data_sugerida_ocr":
+      return "Data lida no documento: confira no arquivo antes de confirmar.";
     case "ocr_falhou":
       return "A leitura automática do arquivo falhou.";
     case "arquivo_acima_8mb":

@@ -11,7 +11,7 @@
 // É a entrada de scripts/identificar-aso.mjs. A lista anterior vira novos_sharepoint.anterior.csv.
 //
 // Uso: node scripts/baixar-sharepoint.mjs [--so 23555,23689] [--destino <pasta>] [--modo-aso]
-//   --modo-aso  baixa só arquivos cujo NOME indica ASO (qualquer subpasta, não só "ASOS":
+//   --modo-aso  baixa só arquivos cujo NOME indica ASO ou avaliação psicológica (qualquer subpasta, não só "ASOS":
 //               há ASOs em "ASO", "ASO S", GESET e na raiz). A listagem das pastas continua
 //               completa; só o download é filtrado. Sem a flag, baixa tudo como antes (padrão
 //               mais seguro: não perde documento por um nome inesperado).
@@ -20,7 +20,7 @@ import { chromium } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ehCandidatoAso } from './lib/aso-data.mjs'
+import { classificarExame } from './lib/aso-data.mjs'
 
 const SITE = 'https://engelmigproject-my.sharepoint.com/personal/neiliane_armendane_engelmig_com_br'
 const RAIZ =
@@ -100,7 +100,7 @@ async function baixarPasta(request, remoto, local, total, raizLocal = local) {
   for (const f of Files) {
     const destino = path.join(local, nomeLocal(f.Name))
     const tamanho = Number(f.Length)
-    if (MODO_ASO && !ehCandidatoAso(path.relative(raizLocal, destino)).candidato) continue
+    if (MODO_ASO && !classificarExame(path.relative(raizLocal, destino)).tipo) continue
     if (fs.existsSync(destino) && fs.statSync(destino).size === tamanho) {
       total.pulados++
       continue

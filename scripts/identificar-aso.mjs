@@ -1,15 +1,19 @@
-// Identifica a data de cada ASO novo e decide o que fazer com ele.
+// Identifica cada ASO ou avaliação psicológica (AVP) novo e decide o que fazer.
 //
 //   node scripts/identificar-aso.mjs --simular
 //   node scripts/identificar-aso.mjs --novos data/novos_sharepoint.csv
 //   node scripts/identificar-aso.mjs --todos [--simular]
 //   node scripts/identificar-aso.mjs --pasta "<Colaboradores>"
 //   node scripts/identificar-aso.mjs --sem-modelo   (não usa o leitor local do Ollama)
+//   node scripts/identificar-aso.mjs --recuperar-avp 2026-11-05 [--simular]
+//       (os arquivos de AVP da pasta modificados a partir do dia: os que o filtro
+//       antigo descartava)
 //
 // Entrada: os arquivos que `baixar-sharepoint.mjs` acabou de baixar
 // (`data/novos_sharepoint.csv`) ou, com --todos, todos os da pasta local que ainda
-// não estão em `aso_arquivos`. Só entram os que o NOME indica ser ASO (ver
-// `ehCandidatoAso`), nunca avaliação psicológica, atestado ou documentação inicial.
+// não estão em `aso_arquivos`. Só entram os que o NOME indica ser ASO ou AVP (ver
+// `classificarExame`), nunca atestado ou documentação inicial. AVP só de quem exige
+// AVP, e sempre pendente: nada de AVP é gravado sem conferência.
 //
 // A data é lida por OCR LOCAL do Windows (scripts/lib/ocr-windows.ps1): nada sai da
 // máquina. O OCR não lê data manuscrita, então só se aceita sozinha a data impressa
@@ -20,7 +24,7 @@
 // data_sugerida (motivo 'data_sugerida_modelo'): continua pendente; quem confirma
 // é a pessoa na aba Conferência de ASO.
 //
-// Decisão por arquivo:
+// Decisão por arquivo de ASO:
 //   data aceita e MAIS NOVA que o último ASO -> evento 'ASO Periódico' (apto,
 //     estimado=false, "(arquivo: X)" nas observações), arquivo anexado em
 //     `<colab>/aso-importado-<evento>.<ext>` e aso_arquivos 'importado';
@@ -29,10 +33,11 @@
 //     `<colab>/conferencia/<hash>.<ext>` (exceto > 8 MB) e aso_arquivos 'pendente'.
 //
 // Idempotente: `unique (colaborador_id, hash_sha256)` em aso_arquivos; o que já está
-// lá é pulado. Com --simular nada é gravado (banco nem storage) e, se a tabela
+// lá é pulado, salvo o que era ASO e reaparece com nome de AVP (muda de tipo ou
+// volta para a fila). Com --simular nada é gravado (banco nem storage) e, se a tabela
 // aso_arquivos (migration 0027) ainda não existe, a consulta é tolerada.
 //
-// Relatório (sem CPF) em `data/identificacao-aso.csv`: matricula;arquivo;situacao;data;motivo.
+// Relatório (sem CPF) em `data/identificacao-aso.csv`: matricula;arquivo;tipo;situacao;data;motivo.
 
 import fs from "node:fs";
 import os from "node:os";
@@ -44,7 +49,9 @@ import { carregarEnv } from "./lib/env.mjs";
 import { criarClienteAdmin } from "./lib/supabase.mjs";
 import { lerOcr } from "./lib/ocr-windows.mjs";
 import { dataCriacaoPdf, decidirSugestao, lerDataComModelo, verificarOllama, MODELO_PADRAO } from "./lib/aso-data-modelo.mjs";
-import { anosNoNome, decidirData, ehCandidatoAso, extensaoDe, normalizarNome } from "./lib/aso-data.mjs";
+import {
+  acaoParaRepetido, anosNoNome, classificarExame, decidirData, extensaoDe, normalizarNome, sugerirDataAvp, unirPorConteudo,
+} from "./lib/aso-data.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -53,6 +60,7 @@ const args = process.argv.slice(2);
 const simular = args.includes("--simular");
 const todos = args.includes("--todos");
 const semModelo = args.includes("--sem-modelo");
+const recuperarDesde = args.includes("--recuperar-avp") ? args[args.indexOf("--recuperar-avp") + 1] : null;
 const valorDe = (flag, padrao) => {
   const i = args.indexOf(flag);
   return i >= 0 && args[i + 1] ? args[i + 1] : padrao;
@@ -90,12 +98,22 @@ const dataBR = (iso) => iso.split("-").reverse().join("/");
 
 /** Arquivos a examinar: caminhos relativos à pasta base ("NOME\\ASOS\\ASO 2026.pdf"). */
 function arquivosDeEntrada() {
-  if (todos) {
-    return fs
+  const daPasta = () =>
+    fs
       .readdirSync(pastaBase, { withFileTypes: true })
       .filter((e) => e.isDirectory())
       .flatMap((e) => listarArquivos(path.join(pastaBase, e.name)).map((f) => path.relative(pastaBase, f)));
+  if (recuperarDesde !== null) {
+    const corte = Date.parse(`${recuperarDesde}T00:00:00-03:00`);
+    if (Number.isNaN(corte)) {
+      console.error("Use --recuperar-avp AAAA-MM-DD.");
+      process.exit(1);
+    }
+    return daPasta().filter(
+      (r) => classificarExame(r).tipo === "avp" && fs.statSync(path.join(pastaBase, r)).mtimeMs >= corte
+    );
   }
+  if (todos) return daPasta();
   if (!fs.existsSync(arquivoNovos)) {
     console.error(`Lista de novos não encontrada: ${arquivoNovos}\nRode baixar-sharepoint.mjs antes ou use --todos / --novos <csv>.`);
     process.exit(1);
@@ -123,7 +141,7 @@ async function main() {
   const supabase = criarClienteAdmin();
 
   try {
-    const { rows: colabs } = await db.query("select id, matricula, nome from colaboradores");
+    const { rows: colabs } = await db.query("select id, matricula, nome, exige_avp from colaboradores");
     const porMatricula = new Map(colabs.map((c) => [c.matricula, c]));
     const porNome = new Map(colabs.map((c) => [normalizarNome(c.nome), c]));
     const colaboradorDaPasta = (pasta) => {
@@ -142,8 +160,26 @@ async function main() {
       throw new Error("A tabela aso_arquivos não existe: aplique a migration 0027 antes de gravar (ou use --simular).");
     }
     if (!existe[0].ok) console.log("Aviso: aso_arquivos ainda não existe (migration 0027); simulando como se estivesse vazia.");
-    const registrados = new Set(
-      existe[0].ok ? (await db.query("select colaborador_id || ':' || hash_sha256 as k from aso_arquivos")).rows.map((r) => r.k) : []
+    // A coluna `tipo` vem da migration 0029. Sem ela a rotina segue só com ASO; na
+    // simulação, age como se já existisse.
+    const { rows: coluna } = await db.query(
+      `select exists(select 1 from information_schema.columns
+         where table_schema = 'public' and table_name = 'aso_arquivos' and column_name = 'tipo') as ok`
+    );
+    const temTipo = coluna[0].ok;
+    const incluirAvp = temTipo || simular;
+    if (!temTipo) {
+      console.log(simular
+        ? "Aviso: migration 0029 não aplicada; simulando como se estivesse."
+        : "Aviso: migration 0029 não aplicada; avaliações psicológicas ficam de fora desta rodada.");
+    }
+    const registrados = new Map(
+      existe[0].ok
+        ? (await db.query(
+            `select id, situacao, ${temTipo ? "tipo" : "'aso' as tipo"},
+                    colaborador_id || ':' || hash_sha256 as k from aso_arquivos`
+          )).rows.map((r) => [r.k, r])
+        : []
     );
     const { rows: ultimos } = await db.query(
       `select e.colaborador_id, max(e.data_documento)::text as d
@@ -156,31 +192,48 @@ async function main() {
     const jaAnexados = fs.existsSync(arquivoJaAnexados)
       ? new Set(lerCsv(arquivoJaAnexados).slice(1).map((l) => l[4]))
       : new Set();
-    const cont = { examinados: 0, nao_aso: 0, sem_pessoa: 0, ja_anexados: 0, ja_registrados: 0, inexistentes: 0 };
-    const itens = [];
+    const cont = {
+      examinados: 0, outros: 0, sem_pessoa: 0, ja_anexados: 0, ja_registrados: 0, inexistentes: 0,
+      avp: 0, avp_nao_exigida: 0, avp_sem_migracao: 0, reclassificados: 0, reabertos: 0,
+    };
+    const candidatos = [];
     for (const relativo of arquivosDeEntrada()) {
       cont.examinados++;
-      if (!ehCandidatoAso(relativo).candidato) { cont.nao_aso++; continue; }
+      const { tipo: exame } = classificarExame(relativo);
+      if (!exame) { cont.outros++; continue; }
       const completo = path.join(pastaBase, relativo);
       if (!fs.existsSync(completo)) { cont.inexistentes++; continue; }
       if (jaAnexados.has(relativo)) { cont.ja_anexados++; continue; }
       const colab = colaboradorDaPasta(relativo.split(/[\\/]/)[0]);
       if (!colab) { cont.sem_pessoa++; continue; }
+      if (exame === "avp" && !colab.exige_avp) { cont.avp_nao_exigida++; continue; }
+      if (exame === "avp" && !incluirAvp) { cont.avp_sem_migracao++; continue; }
 
       const tamanho = fs.statSync(completo).size;
       const ext = extensaoDe(relativo);
-      const item = { relativo, completo, colab, tamanho, ext, nome: path.basename(relativo) };
+      const item = { relativo, completo, colab, colabId: colab.id, tipo: exame, tamanho, ext, nome: path.basename(relativo) };
       if (tamanho > 0 && tamanho <= TAMANHO_MAXIMO) {
         item.hash = crypto.createHash("sha256").update(fs.readFileSync(completo)).digest("hex");
-        if (registrados.has(`${colab.id}:${item.hash}`)) { cont.ja_registrados++; continue; }
-        registrados.add(`${colab.id}:${item.hash}`); // mesma cópia em duas subpastas conta uma vez
       }
+      candidatos.push(item);
+    }
+
+    const itens = [];
+    for (const item of unirPorConteudo(candidatos)) {
+      const registro = item.hash && registrados.get(`${item.colabId}:${item.hash}`);
+      if (registro) {
+        const acao = acaoParaRepetido(registro, item.tipo);
+        if (acao === "pular") { cont.ja_registrados++; continue; }
+        item.repetido = { id: registro.id, acao };
+        cont[acao === "reabrir" ? "reabertos" : "reclassificados"]++;
+      }
+      if (item.tipo === "avp") cont.avp++;
       itens.push(item);
     }
 
     // ---- 2. OCR (só dos que cabem no limite).
     const paraOcr = itens.filter((i) => i.hash).map((i) => i.completo);
-    console.log(`${cont.examinados} arquivos examinados, ${itens.length} novos ASOs; lendo ${paraOcr.length} por OCR local…`);
+    console.log(`${cont.examinados} arquivos examinados, ${itens.length - cont.avp} ASOs e ${cont.avp} avaliações psicológicas novos; lendo ${paraOcr.length} por OCR local…`);
     let usarModelo = false;
     if (!semModelo && paraOcr.length) {
       const problema = await verificarOllama();
@@ -207,6 +260,13 @@ async function main() {
           Object.assign(i, { situacao: "pendente", motivo: "ocr_falhou", enviar: true });
           continue;
         }
+        if (i.tipo === "avp") {
+          // Na AVP a data é impressa e o OCR acerta (validar-avp.mjs, 07/12: 50 certas e
+          // 2 erradas em 60). Mesmo assim é só sugestão: a pessoa confirma.
+          const sugerida = sugerirDataAvp({ texto: lido.texto, nome: i.nome, hoje });
+          Object.assign(i, { situacao: "pendente", motivo: sugerida ? "data_sugerida_ocr" : "data_nao_lida", sugerida, enviar: true });
+          continue;
+        }
         const dec = decidirData({ texto: lido.texto, nome: i.nome, hoje });
         i.dec = { aceita: dec.aceita, data: dec.data, motivoOcr: dec.motivo }; // o texto lido não é guardado
         if (dec.aceita) i.data = dec.data;
@@ -216,7 +276,7 @@ async function main() {
       // ---- 3b. Leitor local (Ollama) só para sugerir a data que o OCR não leu. Nunca aceita.
       if (usarModelo) {
         // Só PDF com data de criação: sem ela não há como conferir a leitura (decidirSugestao).
-        const semData = itens.filter((i) => i.motivo === "data_nao_lida" && ocr.get(i.completo)?.pngs?.[0] && dataCriacaoPdf(i.completo));
+        const semData = itens.filter((i) => i.tipo === "aso" && i.motivo === "data_nao_lida" && ocr.get(i.completo)?.pngs?.[0] && dataCriacaoPdf(i.completo));
         for (const [k, i] of semData.entries()) {
           const r = await lerDataComModelo(ocr.get(i.completo).pngs[0], { hoje });
           const sugerida = decidirSugestao(r.data, { criacaoPdf: dataCriacaoPdf(i.completo), anosNome: anosNoNome(i.nome) });
@@ -251,7 +311,7 @@ async function main() {
     for (const i of itens) {
       const registro = { colaborador_id: i.colab.id, arquivo_origem: i.relativo, nome_arquivo: i.nome, tamanho_bytes: i.tamanho, hash: i.hash };
       try {
-        if (!simular) await gravar(i, registro, db, supabase, tipo[0]);
+        if (!simular) await gravar(i, registro, db, supabase, tipo[0], temTipo);
         resumo[{ importado: "importados", ignorado: "ignorados", pendente: "pendentes" }[i.situacao]]++;
       } catch (e) {
         await db.query("rollback").catch(() => {});
@@ -265,9 +325,9 @@ async function main() {
     fs.mkdirSync(path.dirname(arquivoRelatorio), { recursive: true });
     fs.writeFileSync(
       arquivoRelatorio,
-      "matricula;arquivo;situacao;data;motivo\n" +
+      "matricula;arquivo;tipo;situacao;data;motivo\n" +
         itens
-          .map((i) => [i.colab.matricula, i.relativo.split(/[\\/]/).slice(1).join("\\"), i.situacao, i.data ?? i.sugerida ?? "", i.motivo].map(csv).join(";"))
+          .map((i) => [i.colab.matricula, i.relativo.split(/[\\/]/).slice(1).join("\\"), i.tipo, i.situacao, i.data ?? i.sugerida ?? "", i.motivo].map(csv).join(";"))
           .join("\n") +
         "\n",
       "utf-8"
@@ -287,14 +347,27 @@ async function main() {
 }
 
 /** Envia o arquivo (se for o caso) e grava evento/aso_arquivos numa transação. */
-async function gravar(i, r, db, supabase, tipo) {
+async function gravar(i, r, db, supabase, tipo, temTipo) {
+  // O mesmo conteúdo, antes tratado como ASO, voltou com nome de AVP: a linha muda
+  // (e volta para a fila se tinha sido ignorada). O arquivo já está no bucket.
+  if (i.repetido) {
+    const reabrir = i.repetido.acao === "reabrir";
+    await db.query(
+      `update aso_arquivos set tipo = $2, nome_arquivo = $3, arquivo_origem = $4, data_sugerida = $5, motivo = $6
+         ${reabrir ? ", situacao = 'pendente', resolvido_em = null, resolvido_por = null" : ""}
+       where id = $1 and situacao = $7`,
+      [i.repetido.id, i.tipo, r.nome_arquivo, r.arquivo_origem, i.sugerida ?? null, i.motivo, reabrir ? "ignorado" : "pendente"]
+    );
+    return;
+  }
   const inserirRegistro = (situacao, caminho, eventoId, sugerida) =>
     db.query(
       `insert into aso_arquivos (colaborador_id, arquivo_origem, nome_arquivo, tamanho_bytes, hash_sha256,
-                                storage_path, data_sugerida, motivo, situacao, evento_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+                                storage_path, data_sugerida, motivo, situacao, evento_id${temTipo ? ", tipo" : ""})
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10${temTipo ? ",$11" : ""})
        on conflict (colaborador_id, hash_sha256) do nothing`,
-      [r.colaborador_id, r.arquivo_origem, r.nome_arquivo, r.tamanho_bytes, r.hash ?? "", caminho, sugerida ?? null, i.motivo, situacao, eventoId ?? null]
+      [r.colaborador_id, r.arquivo_origem, r.nome_arquivo, r.tamanho_bytes, r.hash ?? "", caminho, sugerida ?? null, i.motivo, situacao, eventoId ?? null,
+       ...(temTipo ? [i.tipo] : [])]
     );
   const enviar = async (caminho) => {
     const { error } = await supabase.storage

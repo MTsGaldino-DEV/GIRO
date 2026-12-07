@@ -34,6 +34,7 @@
     "teste:neo-sincronizar": "node --experimental-strip-types scripts/teste-neo-sincronizar.mjs",
     "teste:estado-neo": "node --experimental-strip-types scripts/teste-estado-neo.mjs",
     "teste:neo-carga-args": "node scripts/teste-neo-carga-args.mjs",
+    "teste:avp": "node scripts/teste-avp-conferencia.mjs",
     "teste:identificar-aso": "node scripts/teste-identificar-aso.mjs",
     "aso:sincronizar": "node scripts/sincronizar-aso.mjs",
     "neo:carga": "node --experimental-strip-types scripts/neo-primeira-carga.mjs",

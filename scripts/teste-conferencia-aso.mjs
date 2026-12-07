@@ -1,7 +1,9 @@
 // Testa as regras puras da Conferência de ASO: validação da data e rótulos (sem banco).
 // Rodar: npm run teste:conferencia-aso
 import assert from "node:assert/strict";
-import { ehResultadoAso, rotuloMotivo, validarDataConferencia } from "../lib/conferencia-aso.ts";
+import {
+  ehResultadoAso, ehTipoExame, mensagemRegistrado, podeMarcarAvp, requisitoDoTipo, rotuloMotivo, validarDataConferencia,
+} from "../lib/conferencia-aso.ts";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -34,6 +36,29 @@ caso("motivo desconhecido aparece como veio", () => assert.equal(rotuloMotivo("o
 
 caso("resultado válido", () => assert.equal(ehResultadoAso("apto_com_restricao"), true));
 caso("resultado inválido", () => assert.equal(ehResultadoAso("talvez"), false));
+
+caso("motivo data_sugerida_ocr pede conferência", () => assert.match(rotuloMotivo("data_sugerida_ocr"), /confira/));
+caso("tipo de exame válido e inválido", () => {
+  assert.equal(ehTipoExame("aso"), true);
+  assert.equal(ehTipoExame("avp"), true);
+  assert.equal(ehTipoExame("xyz"), false);
+});
+caso("caixa da AVP: só ASO apto de quem exige", () => {
+  for (const resultado of ["apto", "apto_com_restricao"])
+    assert.equal(podeMarcarAvp({ tipo: "aso", exigeAvp: true, resultado }), true);
+  assert.equal(podeMarcarAvp({ tipo: "aso", exigeAvp: true, resultado: "inapto" }), false);
+  assert.equal(podeMarcarAvp({ tipo: "avp", exigeAvp: true, resultado: "apto" }), false);
+  assert.equal(podeMarcarAvp({ tipo: "aso", exigeAvp: false, resultado: "apto" }), false);
+});
+caso("requisito de cada tipo", () => {
+  assert.equal(requisitoDoTipo("aso"), "ASO Periódico");
+  assert.equal(requisitoDoTipo("avp"), "Avaliação Psicossocial (AVP)");
+});
+caso("mensagem de sucesso por tipo", () => {
+  assert.equal(mensagemRegistrado("aso", false), "ASO registrado.");
+  assert.equal(mensagemRegistrado("avp", false), "Avaliação psicológica registrada.");
+  assert.equal(mensagemRegistrado("aso", true), "ASO e avaliação psicológica registrados.");
+});
 
 if (falhas > 0) {
   console.log(`\n${falhas} falha(s).`);

@@ -9,7 +9,14 @@ import {
 import { BotaoExcluir } from "@/components/botao-excluir";
 import { EmailPronto } from "@/components/email-pronto";
 import { LinksDocumento } from "@/components/links-documento";
-import { RESULTADOS_ASO } from "@/lib/conferencia-aso";
+import {
+  mensagemRegistrado,
+  podeMarcarAvp,
+  requisitoDoTipo,
+  RESULTADOS_ASO,
+  TIPOS_EXAME,
+  type TipoExame,
+} from "@/lib/conferencia-aso";
 import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 
 export interface ArquivoConferencia {
@@ -17,6 +24,9 @@ export interface ArquivoConferencia {
   matricula: number | null;
   colaborador: string;
   nomeArquivo: string;
+  /** Palpite da automação pelo nome; a pessoa pode trocar. */
+  tipo: TipoExame;
+  exigeAvp: boolean;
   caminho: string;
   /** URL assinada para abrir o PDF; null se a assinatura falhou. */
   url: string | null;
@@ -77,10 +87,13 @@ function BotaoConfirmar({ pendente }: { pendente: boolean }) {
   );
 }
 
-/** Uma linha da fila: arquivo, motivo, data, resultado e as duas decisões. */
+/** Uma linha da fila: arquivo, motivo, tipo, data, resultado e as duas decisões. */
 export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   const [estado, setEstado] = useState<Acao | null>(null);
   const [pendente, setPendente] = useState(false);
+  const [tipo, setTipo] = useState<TipoExame>(arquivo.tipo);
+  const [resultado, setResultado] = useState("apto");
+  const [registrado, setRegistrado] = useState("");
   const emAndamento = useRef(false);
   const avisos = useContext(ContextoAvisos);
 
@@ -102,6 +115,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
 
     emAndamento.current = false;
     setPendente(false);
+    if (resposta.ok) setRegistrado(mensagemRegistrado(tipo, dados.get("tambem_avp") === "on"));
     setEstado(resposta);
     if (resposta.ok && resposta.email) avisos?.mostrar(`${arquivo.colaborador}: ${resposta.mensagem}`, resposta.email);
   }
@@ -109,13 +123,15 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   if (estado?.ok) {
     return (
       <li className="py-3 text-label text-ink-muted">
-        {arquivo.colaborador}: ASO registrado.
+        {arquivo.colaborador}: {registrado}
       </li>
     );
   }
 
   const idCampo = `data-${arquivo.id}`;
   const idResultado = `resultado-${arquivo.id}`;
+  const idTipo = `tipo-${arquivo.id}`;
+  const mostraAvp = podeMarcarAvp({ tipo, exigeAvp: arquivo.exigeAvp, resultado });
 
   return (
     <li className="py-4 grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
@@ -131,7 +147,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
         <p className="m-0 mt-1">
           <LinksDocumento
             url={arquivo.url}
-            requisito="ASO Periódico"
+            requisito={requisitoDoTipo(tipo)}
             dataDocumento={arquivo.dataSugerida ?? arquivo.dataArquivo}
             caminho={arquivo.url ? arquivo.caminho : null}
           />
@@ -142,8 +158,22 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
         <form onSubmit={confirmar} className="flex flex-wrap items-end gap-3">
           <input type="hidden" name="arquivo_id" value={arquivo.id} />
           <div>
+            <label className="label" htmlFor={idTipo}>Tipo</label>
+            <select
+              id={idTipo}
+              name="tipo"
+              className="field"
+              value={tipo}
+              onChange={(e) => setTipo(e.target.value as TipoExame)}
+            >
+              {TIPOS_EXAME.map((t) => (
+                <option key={t.valor} value={t.valor}>{t.rotulo}</option>
+              ))}
+            </select>
+          </div>
+          <div>
             <label className="label" htmlFor={idCampo}>
-              Data do ASO
+              Data do exame
               {arquivo.dataSugerida && <span className="text-ink-faint"> (sugerida)</span>}
             </label>
             <input
@@ -157,13 +187,25 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
           </div>
           <div>
             <label className="label" htmlFor={idResultado}>Resultado</label>
-            <select id={idResultado} name="resultado" className="field" defaultValue="apto">
+            <select
+              id={idResultado}
+              name="resultado"
+              className="field"
+              value={resultado}
+              onChange={(e) => setResultado(e.target.value)}
+            >
               {RESULTADOS_ASO.map((r) => (
                 <option key={r.valor} value={r.valor}>{r.rotulo}</option>
               ))}
             </select>
           </div>
           <BotaoConfirmar pendente={pendente} />
+          {mostraAvp && (
+            <label className="flex basis-full items-center gap-2 text-label">
+              <input type="checkbox" name="tambem_avp" />
+              Este ASO também registra a avaliação psicológica
+            </label>
+          )}
         </form>
 
         <BotaoExcluir
@@ -171,7 +213,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
           id={arquivo.id}
           nome={`o arquivo de ${arquivo.colaborador}`}
           rotulo="Ignorar"
-          confirmacao={`Ignorar este arquivo de ${arquivo.colaborador}? Ele sai da fila e nenhum ASO é registrado.`}
+          confirmacao={`Ignorar este arquivo de ${arquivo.colaborador}? Ele sai da fila e nenhum exame é registrado.`}
         />
       </div>
 

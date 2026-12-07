@@ -94,7 +94,7 @@ export function emailCancelarAgendamento(
   const linhasExame = [`Exame(s): ${listar(exames)}`];
   if (data) linhasExame.push(`Data que havia sido combinada: ${dataBr(data)}`);
   return {
-    assunto: `Cancelar agendamento ASO — ${c.nome}`,
+    assunto: `Cancelar agendamento de ${listar(exames)} — ${c.nome}`,
     corpo: montar("Pode cancelar o agendamento do colaborador abaixo, por favor? Não é mais necessário.", [
       linhasColaborador(c),
       linhasExame,

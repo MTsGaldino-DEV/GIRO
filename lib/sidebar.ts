@@ -85,7 +85,7 @@ export const MENU_AUSENCIAS: ItemMenu = { href: "/qsms/ausencias", rotulo: "Aus�
 export const MENU_USUARIOS: ItemMenu = { href: "/admin/usuarios", rotulo: "Gestão de usuários", icone: "usuarios" };
 export const MENU_CONFERENCIA_ASO: ItemMenu = {
   href: "/qsms/conferencia-aso",
-  rotulo: "Conferência de ASO",
+  rotulo: "Conferência de exames",
   icone: "base",
 };
 export const MENU_TRATAMENTO: ItemMenu = { href: "/admin/tratamento", rotulo: "Tratamento", icone: "chave" };
@@ -93,7 +93,7 @@ export const MENU_CONFIGURACOES: ItemMenu = { href: "/admin/configuracoes", rotu
 
 /**
  * Menu por papel (spec de 04/12, seção 5). Todo operador (supervisor, QSMS ou
- * admin) tem Operação e Gestão (Conferência de ASO e Cadastros); só o admin
+ * admin) tem Operação e Gestão (Conferência de exames e Cadastros); só o admin
  * ganha Administração (Usuários, Tratamento e Configurações).
  */
 export function secoesDoPapel(papel: PapelMenu): SecaoMenu[] {

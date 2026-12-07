@@ -470,7 +470,7 @@ export function Sidebar({
   recolhidaInicial?: boolean;
   /** Tarefas aguardando tratativa (só o admin recebe): vira contador no item Tratamento. */
   pendenciasTratamento?: number;
-  /** ASOs na fila de conferência manual (todo operador): contador do item Conferência de ASO. */
+  /** ASOs na fila de conferência manual (todo operador): contador do item Conferência de exames. */
   pendenciasConferenciaAso?: number;
   /** Resumo do anel "Em dia"; null (falha ou sem colaboradores) esconde o anel. */
   emDia?: ResumoEmDia | null;

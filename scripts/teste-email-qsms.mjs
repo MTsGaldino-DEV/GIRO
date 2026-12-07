@@ -80,6 +80,17 @@ caso("cancelar agendamento com e sem data", () => {
   assert.match(sem.assunto, /Ana Lúcia/);
 });
 
+caso("assunto do cancelamento diz qual exame é", () => {
+  assert.equal(
+    emailCancelarAgendamento(ANA, ["avaliação psicológica"], null).assunto,
+    `Cancelar agendamento de avaliação psicológica — ${ANA.nome}`
+  );
+  assert.equal(
+    emailCancelarAgendamento(ANA, ["ASO periódico", "avaliação psicológica"], null).assunto,
+    `Cancelar agendamento de ASO periódico e avaliação psicológica — ${ANA.nome}`
+  );
+});
+
 caso("mailto codifica", () => {
   const m = emailDataQsms(ANA, ["ASO periódico", "AVP"], "2026-12-10");
   const href = montarMailto(DESTINO, m);

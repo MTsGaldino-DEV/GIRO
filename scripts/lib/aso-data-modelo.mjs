@@ -16,6 +16,16 @@ const PROMPT = [
   'Responda só JSON: {"data": "DD/MM/AAAA"}. Se não der para ler com segurança, {"data": ""}.',
 ].join(" ");
 
+const PROMPT_AVP = [
+  "Esta imagem é um documento brasileiro de avaliação psicológica (psicossocial) de um trabalhador.",
+  "Encontre a data em que a avaliação foi realizada:",
+  "normalmente perto da assinatura e do carimbo do psicólogo.",
+  "Não use data de nascimento, data de admissão, validade nem datas de impressão do formulário.",
+  'Responda só JSON: {"data": "DD/MM/AAAA"}. Se não der para ler com segurança, {"data": ""}.',
+].join(" ");
+
+export const perguntaDe = (tipo = "aso") => (tipo === "avp" ? PROMPT_AVP : PROMPT);
+
 const FORMATO = {
   type: "object",
   properties: { data: { type: "string" } },
@@ -120,7 +130,7 @@ export async function verificarOllama(modelo = MODELO_PADRAO) {
  * Pergunta a data ao modelo local a partir do PNG da 1ª página (já girada pelo OCR).
  * Devolve { data: iso|null, bruto, segundos }. Erros viram data null.
  */
-export async function lerDataComModelo(png, { hoje, modelo = MODELO_PADRAO, limiteMs = 15 * 60 * 1000 } = {}) {
+export async function lerDataComModelo(png, { hoje, tipo = "aso", modelo = MODELO_PADRAO, limiteMs = 15 * 60 * 1000 } = {}) {
   const inicio = Date.now();
   const imagem = fs.readFileSync(png).toString("base64");
   try {
@@ -134,7 +144,7 @@ export async function lerDataComModelo(png, { hoje, modelo = MODELO_PADRAO, limi
         format: FORMATO,
         keep_alive: "15m",
         options: { temperature: 0, num_ctx: 4096 },
-        messages: [{ role: "user", content: PROMPT, images: [imagem] }],
+        messages: [{ role: "user", content: perguntaDe(tipo), images: [imagem] }],
       }),
     });
     if (!r.ok) throw new Error(`Ollama respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
