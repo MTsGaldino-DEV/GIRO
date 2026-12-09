@@ -9,7 +9,6 @@ import {
   reenviarEmailQsms,
   registrarAndamento,
   registrarRespostaQsms,
-  registrarRespostaSupervisor,
   tratativaDevolvida,
   type Acao,
 } from "@/app/(app)/qsms/acoes";
@@ -17,7 +16,7 @@ import { MensagemErro } from "@/components/aviso";
 import { EmailPronto } from "@/components/email-pronto";
 import { Concluido, type AoConcluir } from "@/components/formularios-item";
 import { criarClienteNavegador } from "@/lib/supabase/browser";
-import { ITENS_NO_ENVIO, type ItemEnvio } from "@/lib/acompanhamento";
+import { ITENS_NO_ENVIO, dataPadraoEnvioQsms, type ItemEnvio } from "@/lib/acompanhamento";
 import { destinosDeMover, moverPedeData } from "@/lib/acoes-etapa";
 import { ETAPA_ROTULO, formatarData, hojeIso } from "@/lib/dominio";
 import { abrirEmail, type EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
@@ -275,6 +274,13 @@ function EnviarData({
 
       <Contexto>
         Dia em que o colaborador pode ser liberado. O e-mail ao QSMS abre pronto depois de registrar.
+        {item.data_sugerida_qsms && (
+          <>
+            {" "}O QSMS sugeriu{" "}
+            <strong className="font-medium tabular">{formatarData(item.data_sugerida_qsms)}</strong>: combine com o
+            supervisor por fora e envie a data que valer.
+          </>
+        )}
       </Contexto>
 
       <div>
@@ -287,9 +293,10 @@ function EnviarData({
           required
           min={hojeIso()}
           defaultValue={
-            item.data_liberacao_proposta && item.data_liberacao_proposta >= hojeIso()
+            dataPadraoEnvioQsms(item, hojeIso()) ||
+            (item.data_liberacao_proposta && item.data_liberacao_proposta >= hojeIso()
               ? item.data_liberacao_proposta
-              : ""
+              : "")
           }
         />
       </div>
@@ -390,8 +397,8 @@ function RespostaQsms({
         : "Agenda na data enviada.",
       bloqueada: dataPassou,
     },
-    { valor: "sugeriu", rotulo: "QSMS sugeriu outra data", efeito: "Passa para confirmar com o supervisor." },
-    { valor: "sem_data", rotulo: "QSMS não tem data", efeito: "Volta para combinar nova data com o supervisor." },
+    { valor: "sugeriu", rotulo: "QSMS sugeriu outra data", efeito: "Volta para Definir data, com a data sugerida." },
+    { valor: "sem_data", rotulo: "QSMS não tem data", efeito: "Volta para Definir data." },
   ];
 
   return (
@@ -482,118 +489,6 @@ function RespostaQsms({
       </div>
 
       <Rodape rotulo="Registrar resposta" ocupado="Registrando…" pendente={pendente} estado={estado} />
-    </form>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// 3 · Resposta do supervisor (confirmando_supervisor)
-// ---------------------------------------------------------------------------
-
-export function FormularioRespostaSupervisor({ item, aoConcluir }: { item: ItemAberto; aoConcluir?: AoConcluir }) {
-  return (
-    <ComEnvio itemId={item.item_id}>
-      {(irmao) => <RespostaSupervisor item={item} irmao={irmao} aoConcluir={aoConcluir} />}
-    </ComEnvio>
-  );
-}
-
-function RespostaSupervisor({
-  item,
-  irmao,
-  aoConcluir,
-}: {
-  item: ItemAberto;
-  irmao: ItemEnvio | null;
-  aoConcluir?: AoConcluir;
-}) {
-  const { estado, pendente, enviar, temPainel } = useFormularioAcao(registrarRespostaSupervisor, aoConcluir);
-  const [aceitou, setAceitou] = useState<"1" | "0" | null>(null);
-  const id = useId();
-  if (estado?.ok) return <Sucesso estado={estado} temPainel={temPainel} />;
-
-  const sugestaoPassou = !!item.data_sugerida_qsms && item.data_sugerida_qsms < hojeIso();
-
-  return (
-    <form onSubmit={enviar} className="grid gap-4" aria-busy={pendente}>
-      <input type="hidden" name="item_id" value={item.item_id} />
-      {irmao && <input type="hidden" name="irmao_id" value={irmao.item_id} />}
-
-      <Contexto>
-        O QSMS sugeriu{" "}
-        <strong className="font-medium tabular">{formatarData(item.data_sugerida_qsms)}</strong>. Confirme com o
-        supervisor e registre a resposta.
-        {irmao && <> Vale também para {nomeDoExame(irmao.requisito)} (enviado junto).</>}
-      </Contexto>
-
-      <fieldset className="border-0 p-0 m-0 grid gap-1">
-        <legend className="label mb-1">O que o supervisor respondeu</legend>
-        <label className={`flex items-start gap-2.5 text-label min-h-[42px] py-1.5 ${sugestaoPassou ? "" : "cursor-pointer"}`}>
-          <input
-            type="radio"
-            name="aceitou"
-            value="1"
-            className="size-4 mt-0.5 shrink-0"
-            required
-            disabled={sugestaoPassou}
-            checked={aceitou === "1"}
-            onChange={() => setAceitou("1")}
-          />
-          <span>
-            <span className="font-medium">Supervisor aceitou</span>
-            <span className="block text-caption text-ink-faint">
-              {sugestaoPassou
-                ? "A data sugerida já passou. Informe uma nova data ao QSMS."
-                : "Agenda na data sugerida. Sem e-mail: só registra no GIRO."}
-            </span>
-          </span>
-        </label>
-        <label className="flex items-start gap-2.5 text-label min-h-[42px] py-1.5 cursor-pointer">
-          <input
-            type="radio"
-            name="aceitou"
-            value="0"
-            className="size-4 mt-0.5 shrink-0"
-            required
-            checked={aceitou === "0"}
-            onChange={() => setAceitou("0")}
-          />
-          <span>
-            <span className="font-medium">Supervisor recusou</span>
-            <span className="block text-caption text-ink-faint">
-              Informe uma nova data: ela vai ao QSMS e o e-mail abre pronto.
-            </span>
-          </span>
-        </label>
-      </fieldset>
-
-      {aceitou === "0" && (
-        <div>
-          <label className="label" htmlFor={`${id}-nova`}>Nova data para o QSMS</label>
-          <input id={`${id}-nova`} name="nova_data" type="date" className="field" required min={hojeIso()} />
-        </div>
-      )}
-
-      <div>
-        <label className="label" htmlFor={`${id}-observacao`}>
-          Observação <span className="text-ink-faint">(opcional)</span>
-        </label>
-        <textarea
-          id={`${id}-observacao`}
-          name="observacao"
-          className="field"
-          rows={2}
-          maxLength={TEXTO_MAX}
-          placeholder="Fica no histórico"
-        />
-      </div>
-
-      <Rodape
-        rotulo={aceitou === "0" ? "Registrar e abrir e-mail" : "Registrar resposta"}
-        ocupado="Registrando…"
-        pendente={pendente}
-        estado={estado}
-      />
     </form>
   );
 }
@@ -736,9 +631,7 @@ export function FormularioTratativaDevolvida({ item, aoConcluir }: { item: ItemA
 
 const ROTULO_DA_DATA: Partial<Record<Etapa, string>> = {
   data_proposta: "Data enviada ao QSMS",
-  confirmando_supervisor: "Data sugerida pelo QSMS",
   agendado: "Data do exame",
-  enviado_clinica: "Dia em que o exame foi feito",
 };
 
 /** A data que o item já tem e que serve para o destino; senão, campo vazio. */
@@ -746,7 +639,6 @@ function dataInicial(item: ItemAberto, destino: Etapa): string {
   const hoje = hojeIso();
   const conhecida = item.data_agendada ?? item.data_sugerida_qsms ?? item.data_liberacao_proposta ?? "";
   if (destino === "agendado") return conhecida;
-  if (destino === "enviado_clinica") return conhecida && conhecida <= hoje ? conhecida : hoje;
   return conhecida >= hoje ? conhecida : "";
 }
 
@@ -796,8 +688,7 @@ export function FormularioMover({ item, aoConcluir }: { item: ItemAberto; aoConc
             type="date"
             className="field"
             required
-            min={destino === "data_proposta" || destino === "confirmando_supervisor" ? hojeIso() : undefined}
-            max={destino === "enviado_clinica" ? hojeIso() : undefined}
+            min={destino === "data_proposta" ? hojeIso() : undefined}
             defaultValue={dataInicial(item, destino)}
           />
         </div>

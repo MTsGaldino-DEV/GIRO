@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
-import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
+import { aplicarReducaoEtapas, aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -149,7 +149,7 @@ async function main() {
     carregou = await aplicarSePendente(
       client,
       "0028_acompanhamento.sql",
-      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+      "select to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null as aplicada"
     );
     console.log(
       carregou
@@ -165,6 +165,9 @@ async function main() {
       `select exists(select 1 from information_schema.columns
          where table_schema = 'public' and table_name = 'aso_arquivos' and column_name = 'tipo') as aplicada`
     );
+
+    // 0034: sem confirmando_supervisor e enviado_clinica; "QSMS sugeriu" volta a previsto.
+    await aplicarReducaoEtapas(client);
 
     // ---- cenário -----------------------------------------------------------
     const colab = async (matricula) => {
@@ -208,11 +211,14 @@ async function main() {
     const cA = await colab(999501);
     const cB = await colab(999502);
 
-    const eConf = await tentar(
-      `insert into itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa)
-       values ($1, $2, public.hoje() + 30, 'confirmando_supervisor')`, [cA, aso.id]
-    );
-    confere(!eConf, "etapas novas aceitas: confirmando_supervisor", eConf?.mensagem);
+    for (const aposentada of ["confirmando_supervisor", "enviado_clinica"]) {
+      const eApos = await tentar(
+        `insert into itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa)
+         values ($1, $2, public.hoje() + 30, $3)`, [cA, aso.id, aposentada]
+      );
+      confere(eApos && eApos.codigo === "23514", `etapa aposentada recusada pelo check: ${aposentada}`,
+        eApos ? `${eApos.codigo} ${eApos.mensagem}` : "passou");
+    }
     const eTrat = await tentar(
       `insert into itens_pendencia (colaborador_id, tipo_requisito_id, data_vencimento, etapa)
        values ($1, $2, public.hoje() + 30, 'tratativa_com_qsms')`, [cA, avp.id]
@@ -228,33 +234,30 @@ async function main() {
     // ---- transições --------------------------------------------------------
     console.log("\nTransições");
     const NOVAS = [
-      ["data_proposta", "confirmando_supervisor"],
-      ["confirmando_supervisor", "agendado"],
-      ["confirmando_supervisor", "data_proposta"],
-      ["confirmando_supervisor", "previsto"],
-      ["enviado_clinica", "previsto"],
       ["inapto_em_tratativa", "tratativa_com_qsms"],
       ["tratativa_com_qsms", "inapto_em_tratativa"],
       ["data_solicitada", "previsto"],
       // conferência de ASO (spec §6.4): a qualquer etapa aberta -> concluido
-      ...["previsto", "data_solicitada", "data_proposta", "confirmando_supervisor", "agendado",
+      ...["previsto", "data_solicitada", "data_proposta", "agendado",
         "inapto_em_tratativa", "tratativa_com_qsms"].map((de) => [de, "concluido"]),
       // conferência de ASO inapto
-      ...["previsto", "data_proposta", "confirmando_supervisor", "agendado"]
+      ...["previsto", "data_proposta", "agendado"]
         .map((de) => [de, "inapto_em_tratativa"]),
       // cancelamento das etapas novas
-      ["confirmando_supervisor", "cancelado"],
       ["tratativa_com_qsms", "cancelado"],
     ];
     const ANTIGAS = [
       ["previsto", "data_proposta"], ["data_proposta", "agendado"], ["agendado", "previsto"],
-      ["data_proposta", "previsto"], ["enviado_clinica", "concluido"],
-      ["enviado_clinica", "inapto_em_tratativa"], ["aguardando_documento", "concluido"],
+      ["data_proposta", "previsto"], ["agendado", "concluido"],
+      ["agendado", "inapto_em_tratativa"], ["aguardando_documento", "concluido"],
       ["inapto_em_tratativa", "cancelado"], ["previsto", "cancelado"],
     ];
     const INVALIDAS = [
       ["concluido", "previsto"], ["cancelado", "previsto"], ["concluido", "agendado"],
-      ["tratativa_com_qsms", "agendado"], ["previsto", "confirmando_supervisor"],
+      ["tratativa_com_qsms", "agendado"],
+      // etapas aposentadas na 0034
+      ["data_proposta", "confirmando_supervisor"], ["agendado", "enviado_clinica"],
+      ["confirmando_supervisor", "previsto"], ["enviado_clinica", "concluido"],
     ];
     const valida = async (de, para) => {
       const { rows } = await client.query(`select public.fn_transicao_valida($1, $2) as v`, [de, para]);
@@ -321,10 +324,6 @@ async function main() {
       JSON.stringify(sla.rows[0]));
     confere(sla.rows[0].dono === "operador", "dono operador: item em data_proposta");
 
-    await client.query(`update itens_pendencia set etapa = 'confirmando_supervisor' where id = $1`, [iB]);
-    const slaConf = (await itemDe(iB)).sla_vence_em;
-    const { rows: esp } = await client.query(`select public.fn_somar_dias_uteis(now(), 3) as t`);
-    confere(slaConf.getTime() === esp[0].t.getTime(), "SLA de confirmando_supervisor: 3 dias úteis");
 
     const { rows: colsView } = await client.query(
       `select column_name from information_schema.columns
@@ -415,7 +414,7 @@ async function main() {
     const cE = await colab(999505);
     const asoE = await item(cE, aso, "inapto_em_tratativa");
     const cF = await colab(999506);
-    const asoF = await item(cF, aso, "enviado_clinica");
+    const asoF = await item(cF, aso, "agendado");
     const cH = await colab(999507);
     const asoH = await item(cH, aso, "data_proposta");
     // etapa_desde e sla_vence_em recuados: now() é fixo na transação, então só
@@ -483,35 +482,31 @@ async function main() {
     });
 
     await sessao(uidSup, async () => {
-      // 3. QSMS sugeriu -> confirmando_supervisor; supervisor aceitou -> agendado
+      // 3. QSMS sugeriu -> previsto (Definir data) guardando a sugestão; nova data enviada e aceita -> agendado
       await enviar([asoC], dt.d5);
       await responder([asoC], "sugeriu", dt.d9);
       const s = await estado(asoC);
-      confere(s.etapa === "confirmando_supervisor" && s.sugerida === dt.d9 && s.liberacao === dt.d5,
-        "QSMS sugeriu → confirmando_supervisor com data_sugerida_qsms", JSON.stringify(s));
-      const hs = (await historico(asoC)).find((x) => x.etapa_para === "confirmando_supervisor");
+      confere(s.etapa === "previsto" && s.sugerida === dt.d9 && s.liberacao === null,
+        "QSMS sugeriu → previsto com data_sugerida_qsms e sem data enviada", JSON.stringify(s));
+      const hs = (await historico(asoC)).filter((x) => x.etapa_para === "previsto").at(-1);
       confere(hs && hs.observacao.includes("QSMS sugeriu") && hs.observacao.includes(dt.d9br),
         "QSMS sugeriu: histórico traz \"QSMS sugeriu\" e a data", JSON.stringify(hs));
-      const { rows: [sla] } = await client.query(
-        `select sla_vence_em = public.fn_somar_dias_uteis(now(), 3) as igual
-           from itens_pendencia where id = $1`, [asoC]
-      );
-      confere(sla.igual === true, "confirmando_supervisor: SLA de 3 dias úteis");
 
-      await client.query(`select public.fn_supervisor_aceitou($1::uuid[], 'Supervisor topou.')`, [[asoC]]);
+      await enviar([asoC], dt.d9);
+      await responder([asoC], "aceitou");
       const a = await estado(asoC);
       confere(a.etapa === "agendado" && a.agendada === dt.d9,
-        "supervisor aceitou → agendado com a data sugerida pelo QSMS", JSON.stringify(a));
+        "nova data enviada depois da sugestão e aceita → agendado nessa data", JSON.stringify(a));
     });
 
     await sessao(uidSup, async () => {
-      // 4. supervisor recusou: nova data ao QSMS a partir de confirmando_supervisor
+      // 4. depois da sugestão, nova data ao QSMS a partir de previsto
       await enviar([asoC], dt.d5);
       await responder([asoC], "sugeriu", dt.d9);
       await enviar([asoC], dt.d9);
       const r = await estado(asoC);
       confere(r.etapa === "data_proposta" && r.liberacao === dt.d9 && r.sugerida === null,
-        "supervisor recusou: confirmando_supervisor → data_proposta com a data nova e sem sugestão",
+        "depois da sugestão: previsto → data_proposta com a data nova e sem sugestão",
         JSON.stringify(r));
     });
 
@@ -676,12 +671,12 @@ async function main() {
     });
 
     await sessao(uidSup, async () => {
-      // continua valendo a partir de enviado_clinica
+      // 0034: o resultado sai direto do agendado
       await client.query(
         `select public.fn_registrar_resultado($1, 'fez_apto', public.hoje(), public.hoje(), 'apto', null,
                 'acomp/aso-teste.pdf')`, [asoF]
       );
-      confere((await estado(asoF)).etapa === "concluido", "fez e apto a partir de enviado_clinica continua valendo");
+      confere((await estado(asoF)).etapa === "concluido", "fez e apto a partir de agendado conclui");
       const encerrado = await tentar(`select public.fn_anotar_item($1, 'Anotação tardia')`, [asoF]);
       confere(encerrado !== null, "anotar item: item concluído não recebe anotação", "passou");
       const fora = await tentar(
@@ -696,7 +691,7 @@ async function main() {
       await sessao(uidSup, async () => {
         await client.query(`select public.fn_registrar_desfecho($1, $2)`, [asoF, desfecho]);
         const f = await estado(asoF);
-        confere(f.etapa === "previsto", `${desfecho} volta a combinar data: enviado_clinica → previsto`, f.etapa);
+        confere(f.etapa === "previsto", `${desfecho} volta a Definir data: agendado → previsto`, f.etapa);
       });
     }
     await sessao(uidSup, async () => {
@@ -724,9 +719,6 @@ async function main() {
       confere(sugPassado !== null, "QSMS sugeriu: data no passado recusada", "passou");
       const respostaRuim = await tentar(`select public.fn_registrar_resposta_qsms($1::uuid[], 'talvez')`, [[asoC]]);
       confere(respostaRuim !== null, "resposta do QSMS desconhecida recusada", "passou");
-      const foraDeEtapa = await tentar(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoC]]);
-      confere(foraDeEtapa && /já mudou de etapa/.test(foraDeEtapa.mensagem),
-        "supervisor aceitou: só vale em confirmando_supervisor", foraDeEtapa?.mensagem ?? "passou");
       confere((await estado(asoC)).etapa === "data_proposta", "respostas recusadas não mudam o item");
     });
 
@@ -741,7 +733,6 @@ async function main() {
     const NOVAS_RPCS = [
       "fn_enviar_data_qsms(uuid[], date, text)",
       "fn_registrar_resposta_qsms(uuid[], text, date, time without time zone, uuid, text, text)",
-      "fn_supervisor_aceitou(uuid[], text)",
       "fn_reenviar_email_qsms(uuid[])",
       "fn_anotar_item(uuid, text)",
       "fn_enviar_tratativa_qsms(uuid, text)",
@@ -777,13 +768,8 @@ async function main() {
     const MSG_PASSOU = "A data já passou. Registre 'sem data' e envie nova data ao QSMS.";
     const cP = await colab(999514);
     const asoP = await item(cP, aso, "data_proposta");
-    const cQ = await colab(999517);
-    const asoQ = await item(cQ, aso, "confirmando_supervisor");
     await client.query(
       `update itens_pendencia set data_liberacao_proposta = public.hoje() - 1 where id = $1`, [asoP]
-    );
-    await client.query(
-      `update itens_pendencia set data_sugerida_qsms = public.hoje() - 1 where id = $1`, [asoQ]
     );
 
     await sessao(uidSup, async () => {
@@ -799,28 +785,6 @@ async function main() {
         "aceitou com data passada: 'sem data' continua sendo a saída");
     });
 
-    await sessao(uidSup, async () => {
-      const nHist = (await historico(asoQ)).length;
-      const e = await tentar(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoQ]]);
-      const apos = await estado(asoQ);
-      confere(e && e.mensagem.includes(MSG_PASSOU) && e.codigo === "23514",
-        "supervisor aceitou com data passada recusado", e ? `${e.codigo} ${e.mensagem}` : "passou");
-      confere(apos.etapa === "confirmando_supervisor" && apos.agendada === null
-        && apos.sugerida === dt.ontem && (await historico(asoQ)).length === nHist,
-        "supervisor aceitou com data passada recusado: nada é gravado", JSON.stringify(apos));
-    });
-
-    await sessao(uidSup, async () => {
-      // data de hoje ainda é aceita, e supervisor aceitou limpa a sugestão
-      await comoPostgres(() => client.query(
-        `update itens_pendencia set data_sugerida_qsms = public.hoje() where id = $1`, [asoQ]
-      ));
-      await client.query(`select public.fn_supervisor_aceitou($1::uuid[])`, [[asoQ]]);
-      const a = await estado(asoQ);
-      confere(a.etapa === "agendado" && a.agendada !== null && a.sugerida === null,
-        "supervisor aceitou: data de hoje é aceita e data_sugerida_qsms é limpa", JSON.stringify(a));
-    });
-
     // ---- comparecimento (extra da Tarefa 3) ---------------------------------
     console.log("\nComparecimento");
     const cR = await colab(999513);
@@ -830,12 +794,6 @@ async function main() {
       const r = await estado(asoR);
       confere(r.etapa === "previsto" && r.agendada === null && r.liberacao === null,
         "comparecimento faltou volta a combinar data: agendado → previsto", JSON.stringify(r));
-    });
-    await sessao(uidSup, async () => {
-      await comoPostgres(() => client.query(`update itens_pendencia set etapa = 'enviado_clinica' where id = $1`, [asoR]));
-      await client.query(`select public.fn_registrar_comparecimento($1, false)`, [asoR]);
-      confere((await estado(asoR)).etapa === "previsto",
-        "comparecimento faltou volta a combinar data: enviado_clinica → previsto");
     });
 
     // ---- conferência de ASO (Tarefa 3) --------------------------------------
@@ -895,7 +853,7 @@ async function main() {
     });
 
     // conclui também a partir de outras etapas abertas
-    for (const etapa of ["previsto", "data_proposta", "confirmando_supervisor", "inapto_em_tratativa", "tratativa_com_qsms"]) {
+    for (const etapa of ["previsto", "data_proposta", "inapto_em_tratativa", "tratativa_com_qsms"]) {
       await sessao(uidSup, async () => {
         const { novo, arq } = await comoPostgres(async () => {
           await client.query(`update itens_pendencia set etapa = 'cancelado' where id = $1`, [asoG]);
@@ -1000,7 +958,7 @@ async function main() {
     // ASO já registrado pela tela: o mesmo arquivo chegando pela conferência não
     // conclui de novo o item do próximo ciclo
     const cM = await colab(999518);
-    const asoM = await item(cM, aso, "enviado_clinica");
+    const asoM = await item(cM, aso, "agendado");
     await client.query(`update itens_pendencia set data_agendada = public.hoje() - 5 where id = $1`, [asoM]);
     const arqM = await arquivo(cM, "hash-acomp-m");
     await sessao(uidSup, async () => {
@@ -1213,7 +1171,7 @@ async function main() {
   if (carregou) {
     const { rows: marca } = await client.query(
       `select to_regclass('public.configuracoes') is not null as tabela,
-              public.fn_transicao_valida('data_proposta','confirmando_supervisor') as transicao`
+              to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null as transicao`
     );
     confere(!marca[0].tabela && !marca[0].transicao,
       "a 0028 não ficou no banco depois do rollback", JSON.stringify(marca[0]));

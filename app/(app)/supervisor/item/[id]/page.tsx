@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
  * fluxo, e a tela do item é uma só: `/qsms/item/[id]`, com as ações de cada
  * etapa em `AcoesItem`. Esta página tinha formulários próprios que divergiram
  * (oferecia "Compareceu" em `agendado` e não tinha ação para `data_solicitada`
- * nem `enviado_clinica`), por isso só redireciona.
+ * nem para a antiga `enviado_clinica`), por isso só redireciona.
  */
 export default async function ItemSupervisor({ params }: { params: Promise<{ id: string }> }) {
   await exigirOperador();

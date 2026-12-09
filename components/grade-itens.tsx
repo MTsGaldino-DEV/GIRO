@@ -519,7 +519,7 @@ function LinhaItem({
             Exame feito? Falta o ASO · há {semAso.dias} {semAso.dias === 1 ? "dia" : "dias"}
           </span>
         )}
-        {item.etapa === "confirmando_supervisor" && item.data_sugerida_qsms && (
+        {item.etapa === "previsto" && item.data_sugerida_qsms && (
           <span className="block mt-0.5 agenda-prazo">QSMS sugeriu {formatarDiaMes(item.data_sugerida_qsms)}</span>
         )}
         {item.etapa === "data_proposta" && item.data_liberacao_proposta && (

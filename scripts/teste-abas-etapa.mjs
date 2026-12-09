@@ -15,7 +15,7 @@ function caso(nome, fn) {
   }
 }
 
-const contagens = { previsto: 41, confirmando_supervisor: 12, agendado: 9 };
+const contagens = { previsto: 41, data_proposta: 12, agendado: 9 };
 const suaVez = (papel) => montarAbas(papel, contagens).filter((a) => a.suaVez).map((a) => a.etapa);
 const ordenado = (v) => [...v].sort();
 
@@ -29,7 +29,7 @@ caso("abas seguem a ordem de ETAPAS_ABERTAS", () =>
   assert.deepEqual(montarAbas("qsms", contagens).slice(1).map((a) => a.etapa), [...ETAPAS_ABERTAS]));
 
 caso("etapa sem contagem tem quantidade 0", () => {
-  const aba = montarAbas("qsms", contagens).find((a) => a.etapa === "enviado_clinica");
+  const aba = montarAbas("qsms", contagens).find((a) => a.etapa === "tratativa_com_qsms");
   assert.equal(aba?.quantidade, 0);
 });
 
@@ -37,17 +37,16 @@ caso("rótulos preenchidos", () => {
   for (const a of montarAbas("qsms", contagens)) assert.ok(a.rotulo.trim().length > 0);
 });
 
-const SEIS = ["previsto", "data_proposta", "confirmando_supervisor", "agendado", "inapto_em_tratativa", "tratativa_com_qsms"];
+const CINCO = ["previsto", "data_proposta", "agendado", "inapto_em_tratativa", "tratativa_com_qsms"];
 
-caso("sua vez nas 6 etapas da faixa, para supervisor, qsms e admin", () => {
+caso("sua vez nas 5 etapas da faixa, para supervisor, qsms e admin", () => {
   for (const papel of ["supervisor", "qsms", "admin"]) {
-    assert.deepEqual(ordenado(suaVez(papel)), ordenado(SEIS), papel);
+    assert.deepEqual(ordenado(suaVez(papel)), ordenado(CINCO), papel);
   }
 });
 
-caso("etapas antigas (enviado_clinica, aguardando_documento) não são sua vez", () => {
+caso("etapa antiga (aguardando_documento) não é sua vez", () => {
   const vez = suaVez("qsms");
-  assert.ok(!vez.includes("enviado_clinica"));
   assert.ok(!vez.includes("aguardando_documento"));
 });
 

@@ -40,6 +40,7 @@
     "teste:excluir-exame": "node scripts/teste-excluir-exame.mjs",
     "teste:tipo-exame": "node scripts/teste-tipo-exame.mjs",
     "teste:mover-etapa": "node scripts/teste-mover-etapa.mjs",
+    "teste:reduz-etapas": "node scripts/teste-reduz-etapas.mjs",
     "radar:conferir": "node scripts/conferir-datas-radar.mjs",
     "radar:conferir-claude": "node scripts/conferir-datas-radar.mjs --leitor claude",
     "aso:sincronizar": "node scripts/sincronizar-aso.mjs",

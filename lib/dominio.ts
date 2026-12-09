@@ -1,4 +1,4 @@
-import type { Etapa, Desfecho, StatusConformidade, Dono, Situacao } from "./tipos";
+import type { Etapa, EtapaAposentada, Desfecho, StatusConformidade, Dono, Situacao } from "./tipos";
 
 /**
  * Rótulos e formatação. Toda a nomenclatura visível ao usuário mora aqui,
@@ -33,28 +33,31 @@ export const STATUS_LEITURA: Record<StatusConformidade, string> = {
   sem_registro: "Nenhuma data de referência. Tratar com a mesma gravidade de vencido.",
 };
 
-export const ETAPA_ROTULO: Record<Etapa, string> = {
-  previsto: "Combinar data com supervisor",
+/**
+ * As duas etapas aposentadas (migration 0034) ficam só para rotular o histórico
+ * antigo; nenhum item aberto está nelas.
+ */
+export const ETAPA_ROTULO: Record<Etapa | EtapaAposentada, string> = {
+  previsto: "Definir data",
   data_solicitada: "Data solicitada (antigo)",
   data_proposta: "Aguardando QSMS",
-  confirmando_supervisor: "Confirmando com supervisor",
   agendado: "Agendado",
-  enviado_clinica: "Exame feito — falta o ASO",
   aguardando_documento: "Aguardando documento",
   concluido: "Finalizado",
   inapto_em_tratativa: "Inapto — em tratativa",
   tratativa_com_qsms: "Inapto — aguardando QSMS",
   cancelado: "Cancelado",
+  // Aposentadas: só o histórico antigo usa.
+  confirmando_supervisor: "Confirmando com supervisor",
+  enviado_clinica: "Exame feito — falta o ASO",
 };
 
 /** O que se espera de quem está com o item na mão. */
 export const ETAPA_ACAO: Record<Etapa, string> = {
-  previsto: "Combinar com o supervisor a data em que o colaborador pode ser liberado e enviá-la ao QSMS",
+  previsto: "Combinar com o supervisor (por fora) a data em que o colaborador pode ser liberado e enviá-la ao QSMS",
   data_solicitada: "Etapa antiga: enviar ao QSMS a data combinada com o supervisor",
-  data_proposta: "Esperar o QSMS responder se pode naquele dia; cobrar se passar de 3 dias úteis",
-  confirmando_supervisor: "O QSMS sugeriu outra data: conferir com o supervisor e registrar a resposta",
+  data_proposta: "Esperar o QSMS responder se pode naquele dia; cobrar se passar de 3 dias úteis. Se ele sugerir outra data, o item volta para Definir data",
   agendado: "Garantir o comparecimento e, depois do exame, registrar o resultado com o ASO",
-  enviado_clinica: "Registrar o resultado e anexar o ASO",
   aguardando_documento: "Anexar o ASO e concluir (itens antigos)",
   concluido: "Nada — ciclo encerrado",
   inapto_em_tratativa: "Resolver a tratativa clínica e enviá-la ao QSMS. O colaborador segue bloqueado",
@@ -79,9 +82,9 @@ export const DESFECHO_ROTULO: Record<Desfecho, string> = {
 export const DESFECHO_CONSEQUENCIA: Record<Desfecho, string> = {
   fez_apto: "Conclui o item na hora, com o ASO anexado. É o único desfecho que fecha o ciclo.",
   fez_inapto: "Trava o processo. O colaborador permanece bloqueado até resolução explícita.",
-  faltou: "Volta para combinar nova data com o supervisor.",
-  incompleto: "Volta para combinar nova data com o supervisor.",
-  retorno_necessario: "Volta para combinar nova data com o supervisor.",
+  faltou: "Volta para Definir data.",
+  incompleto: "Volta para Definir data.",
+  retorno_necessario: "Volta para Definir data.",
 };
 
 export const SITUACAO_ROTULO: Record<Situacao, string> = {

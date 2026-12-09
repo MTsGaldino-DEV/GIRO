@@ -36,7 +36,6 @@ import {
   FormularioMover,
   FormularioReenviarEmail,
   FormularioRespostaQsms,
-  FormularioRespostaSupervisor,
   FormularioTratativaDevolvida,
   ProvedorEmailPronto,
 } from "@/components/radar/formularios-acompanhamento";
@@ -243,9 +242,6 @@ function ConteudoAcao({
 
     case "registrar_resposta_qsms":
       return <FormularioRespostaQsms item={item} aoConcluir={aoConcluir} />;
-
-    case "supervisor_respondeu":
-      return <FormularioRespostaSupervisor item={item} aoConcluir={aoConcluir} />;
 
     case "reenviar_email_qsms":
       return <FormularioReenviarEmail item={item} aoConcluir={aoConcluir} />;

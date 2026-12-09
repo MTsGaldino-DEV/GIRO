@@ -19,13 +19,12 @@ const etapas = (papel) => entradasDaFaixa(papel).map((e) => e.etapa);
 const ESPERADAS = [
   "previsto",
   "data_proposta",
-  "confirmando_supervisor",
   "agendado",
   "inapto_em_tratativa",
   "tratativa_com_qsms",
 ];
 
-caso("faixa: previsto, data_proposta, confirmando_supervisor, agendado, inapto, tratativa_com_qsms, nessa ordem", () =>
+caso("faixa: previsto, data_proposta, agendado, inapto, tratativa_com_qsms, nessa ordem", () =>
   assert.deepEqual(etapas("supervisor"), ESPERADAS));
 
 // vw_itens_abertos.dono é 'operador' em toda etapa aberta (migration 0028).
@@ -33,7 +32,6 @@ caso("todas as entradas têm dono operador", () => {
   const donoDaView = {
     previsto: "operador",
     data_proposta: "operador",
-    confirmando_supervisor: "operador",
     agendado: "operador",
     inapto_em_tratativa: "operador",
     tratativa_com_qsms: "operador",
@@ -67,9 +65,9 @@ caso("rótulos preenchidos e únicos dentro da faixa", () => {
 
 caso("rótulos combinados com a spec", () => {
   const rotulo = (etapa) => entradasDaFaixa("qsms").find((e) => e.etapa === etapa)?.rotulo;
-  assert.equal(rotulo("previsto"), "Combinar data");
+  assert.equal(rotulo("previsto"), "Definir data");
   assert.equal(rotulo("data_proposta"), "Aguardando QSMS");
-  assert.equal(rotulo("confirmando_supervisor"), "Confirmar com supervisor");
+  assert.equal(rotulo("confirmando_supervisor"), undefined);
   assert.equal(rotulo("agendado"), "Agendados");
   assert.equal(rotulo("inapto_em_tratativa"), "Inapto");
   assert.equal(rotulo("tratativa_com_qsms"), "Inapto — aguardando QSMS");
@@ -78,7 +76,7 @@ caso("rótulos combinados com a spec", () => {
 caso("mudar o retorno não altera a tabela", () => {
   const a = entradasDaFaixa("supervisor");
   a.length = 0;
-  assert.equal(entradasDaFaixa("supervisor").length, 6);
+  assert.equal(entradasDaFaixa("supervisor").length, 5);
 });
 
 console.log(falhas === 0 ? "\nTodos os casos passaram." : `\n${falhas} caso(s) falharam.`);

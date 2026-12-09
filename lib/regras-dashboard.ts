@@ -55,9 +55,7 @@ export const STATUS_DETALHE: readonly StatusConformidade[] = [
 export const ETAPAS_ABERTAS: readonly Etapa[] = [
   "previsto",
   "data_proposta",
-  "confirmando_supervisor",
   "agendado",
-  "enviado_clinica",
   "aguardando_documento",
   "inapto_em_tratativa",
   "tratativa_com_qsms",

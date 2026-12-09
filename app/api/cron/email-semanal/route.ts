@@ -146,11 +146,10 @@ async function executar(request: NextRequest) {
       {
         chave: "acao",
         titulo: "Precisa de você",
-        // Entram aqui as etapas do supervisor: pedir/informar a data de
-        // liberação e, depois da clínica (`enviado_clinica`), registrar o
-        // resultado com o ASO. O texto cobre os dois casos.
+        // Entram aqui os itens que dependem do supervisor: informar a data de
+        // liberação. Quem já tem exame marcado cai em "Agendados".
         explicacao:
-          "Vencem nos próximos 90 dias e dependem de você: informe quando o colaborador pode sair da equipe ou, se ele já foi à clínica, registre o resultado e anexe o ASO.",
+          "Vencem nos próximos 90 dias e dependem de você: informe quando o colaborador pode sair da equipe.",
         itens: precisamDeData,
       },
       {

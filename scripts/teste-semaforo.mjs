@@ -82,7 +82,7 @@ async function main() {
     await aplicarSePendente(
       client,
       "0028_acompanhamento.sql",
-      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+      "select to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null as aplicada"
     );
 
     const { rows: tipo } = await client.query(

@@ -1,7 +1,8 @@
 // Testa a detecção do irmão ASO <-> AVP no envio ao QSMS. Sem banco.
 // Rodar: npm run teste:acompanhamento-ui
 import assert from "node:assert/strict";
-import { irmaoDoEnvio, ITENS_NO_ENVIO } from "../lib/acompanhamento.ts";
+import { irmaoDoEnvio, ITENS_NO_ENVIO, dataPadraoEnvioQsms } from "../lib/acompanhamento.ts";
+import { ETAPA_ROTULO } from "../lib/dominio.ts";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -84,9 +85,9 @@ caso("enviado junto: mesma etapa e mesma data enviada", () => {
   assert.equal(irmaoDoEnvio(a, [a, v]), v);
 });
 
-caso("enviado junto vale também em confirmando_supervisor", () => {
-  const a = item({ etapa: "confirmando_supervisor", data_liberacao_proposta: "2026-12-10" });
-  const v = item({ item_id: "i-avp", requisito: AVP, etapa: "confirmando_supervisor", data_liberacao_proposta: "2026-12-10" });
+caso("enviado junto vale também em previsto, com a mesma data enviada", () => {
+  const a = item({ etapa: "previsto", data_liberacao_proposta: "2026-12-10" });
+  const v = item({ item_id: "i-avp", requisito: AVP, etapa: "previsto", data_liberacao_proposta: "2026-12-10" });
   assert.equal(irmaoDoEnvio(a, [a, v]), v);
 });
 
@@ -103,7 +104,7 @@ caso("sem data enviada nos dois, não há irmão", () => {
 });
 
 caso("etapas de uma só pessoa (agendado, tratativa) não têm irmão", () => {
-  for (const etapa of ["agendado", "inapto_em_tratativa", "tratativa_com_qsms", "enviado_clinica"]) {
+  for (const etapa of ["agendado", "inapto_em_tratativa", "tratativa_com_qsms"]) {
     const a = item({ etapa, data_liberacao_proposta: "2026-12-10" });
     const v = item({ item_id: "i-avp", requisito: AVP, etapa, data_liberacao_proposta: "2026-12-10", dias_restantes: 5 });
     assert.equal(irmaoDoEnvio(a, [a, v]), null, etapa);
@@ -113,6 +114,22 @@ caso("etapas de uma só pessoa (agendado, tratativa) não têm irmão", () => {
 caso("nome do exame no e-mail", () => {
   assert.equal(ITENS_NO_ENVIO["Avaliação Psicossocial (AVP)"], "AVP");
   assert.equal(ITENS_NO_ENVIO["ASO Periódico"], "ASO periódico");
+});
+
+caso("histórico antigo continua legível: etapas aposentadas mantêm o rótulo", () => {
+  assert.equal(ETAPA_ROTULO.confirmando_supervisor, "Confirmando com supervisor");
+  assert.equal(ETAPA_ROTULO.enviado_clinica, "Exame feito — falta o ASO");
+  assert.equal(ETAPA_ROTULO.previsto, "Definir data");
+});
+
+caso("data padrão do envio: usa a sugerida pelo QSMS se ainda não passou", () => {
+  assert.equal(dataPadraoEnvioQsms({ data_sugerida_qsms: "2026-12-20" }, "2026-12-09"), "2026-12-20");
+  assert.equal(dataPadraoEnvioQsms({ data_sugerida_qsms: "2026-12-09" }, "2026-12-09"), "2026-12-09");
+});
+
+caso("data padrão do envio: sugerida vencida ou ausente devolve vazio", () => {
+  assert.equal(dataPadraoEnvioQsms({ data_sugerida_qsms: "2026-12-08" }, "2026-12-09"), "");
+  assert.equal(dataPadraoEnvioQsms({ data_sugerida_qsms: null }, "2026-12-09"), "");
 });
 
 if (falhas > 0) {

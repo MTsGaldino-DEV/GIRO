@@ -35,8 +35,8 @@ const JANELA_DIAS = 90;
  *
  * - `previsto`: o outro requisito do mesmo colaborador, também em `previsto`,
  *   a até 90 dias do vencimento (sem vencimento conhecido não entra).
- * - `data_proposta` e `confirmando_supervisor`: o outro requisito, na mesma
- *   etapa e com a mesma data enviada, ou seja, o que foi enviado junto.
+ * - `data_proposta`: o outro requisito, na mesma etapa e com a mesma data
+ *   enviada, ou seja, o que foi enviado junto.
  * - Qualquer outra etapa: `null`.
  */
 export function irmaoDoEnvio(item: ItemEnvio, candidatos: ItemEnvio[]): ItemEnvio | null {
@@ -55,7 +55,7 @@ export function irmaoDoEnvio(item: ItemEnvio, candidatos: ItemEnvio[]): ItemEnvi
     );
   }
 
-  if (item.etapa === "data_proposta" || item.etapa === "confirmando_supervisor") {
+  if (item.etapa === "data_proposta") {
     if (!item.data_liberacao_proposta) return null;
     return (
       candidatos.find((c) => doPar(c) && c.data_liberacao_proposta === item.data_liberacao_proposta) ?? null
@@ -63,4 +63,14 @@ export function irmaoDoEnvio(item: ItemEnvio, candidatos: ItemEnvio[]): ItemEnvi
   }
 
   return null;
+}
+
+/**
+ * Data que o formulário "Enviar data ao QSMS" já traz preenchida: a que o QSMS
+ * sugeriu, se ainda não passou. Vazio quando não há sugestão ou ela venceu
+ * (item convertido da etapa antiga pode ter sugestão no passado).
+ */
+export function dataPadraoEnvioQsms(item: { data_sugerida_qsms: string | null }, hoje: string): string {
+  const sugerida = item.data_sugerida_qsms;
+  return sugerida && sugerida >= hoje ? sugerida : "";
 }

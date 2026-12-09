@@ -465,9 +465,9 @@ const MENSAGEM_DESFECHO: Record<string, string> = {
   fez_apto: "Resultado registrado. O ASO foi anexado e o próximo ciclo foi aberto.",
   fez_inapto:
     "Desfecho registrado. O processo está travado em tratativa de inapto e o colaborador permanece bloqueado.",
-  faltou: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
-  incompleto: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
-  retorno_necessario: "Desfecho registrado. Volta para combinar nova data com o supervisor.",
+  faltou: "Desfecho registrado. Volta para Definir data.",
+  incompleto: "Desfecho registrado. Volta para Definir data.",
+  retorno_necessario: "Desfecho registrado. Volta para Definir data.",
 };
 
 /**
@@ -479,15 +479,15 @@ const MENSAGEM_DESFECHO: Record<string, string> = {
  *   - `code` preenchido: o Postgres ou o PostgREST recusou a chamada, então a
  *     transação foi desfeita. Falha de rede ou tempo esgotado chegam sem
  *     `code`, e aí o banco pode ter concluído o item com este arquivo;
- *   - o item, relido, continua em `agendado` ou `enviado_clinica` (não concluiu).
+ *   - o item, relido, continua em `agendado` ou nas tratativas (não concluiu).
  * Na dúvida (releitura falhou, qualquer exceção), não apaga.
  */
 /**
- * O resultado sai do agendado (sem o antigo passo "Enviar à clínica", que saiu da
- * tela em 18/11/2026), de `enviado_clinica` (itens antigos) ou das tratativas de
- * inapto, onde só "fez e apto" vale (novo ASO apto, fn_registrar_resultado na 0028).
+ * O resultado sai do agendado (o passo "Enviar à clínica" saiu da tela em 18/11/2026 e
+ * a etapa `enviado_clinica` foi aposentada na 0034) ou das tratativas de inapto,
+ * onde só "fez e apto" vale (novo ASO apto, fn_registrar_resultado).
  */
-const ETAPAS_DO_RESULTADO = ["agendado", "enviado_clinica", "inapto_em_tratativa", "tratativa_com_qsms"];
+const ETAPAS_DO_RESULTADO = ["agendado", "inapto_em_tratativa", "tratativa_com_qsms"];
 
 /** Nas tratativas de inapto os outros desfechos não valem. */
 const ETAPAS_SO_FEZ_APTO = ["inapto_em_tratativa", "tratativa_com_qsms"];
@@ -555,7 +555,7 @@ export async function registrarResultado(_anterior: Acao | null, formData: FormD
   // o item sem trava de linha: dois envios simultâneos de "fez e apto" podiam
   // os dois passar e gravar dois eventos. O botão já fica desabilitado durante
   // o envio; isto barra o segundo clique que chegue depois do primeiro concluir
-  // (o item já não está em `enviado_clinica`) antes de subir outro arquivo.
+  // (o item já não está em `agendado`) antes de subir outro arquivo.
   const { data: item } = await supabase
     .from("itens_pendencia")
     .select("colaborador_id, etapa")
@@ -583,19 +583,6 @@ export async function registrarResultado(_anterior: Acao | null, formData: FormD
     const envio = await enviarDocumentoAso(supabase, item.colaborador_id, arquivo);
     if (!envio.ok) return { ok: false, erro: envio.erro };
     caminhoDocumento = envio.caminho;
-  }
-
-  // Vindo do agendado, grava antes o envio à clínica: fn_registrar_resultado só
-  // aceita `enviado_clinica`, e o histórico continua mostrando os dois passos.
-  if (item.etapa === "agendado") {
-    const { error: erroEnvio } = await supabase.rpc("fn_enviar_clinica", {
-      p_item_id: item_id,
-      p_observacao: null,
-    });
-    if (erroEnvio) {
-      if (caminhoDocumento) await removerSeNaoUsado(supabase, item_id, caminhoDocumento, erroEnvio.code);
-      return { ok: false, erro: mensagemDeErro(erroEnvio.message) };
-    }
   }
 
   const { error } = await supabase.rpc("fn_registrar_resultado", {
@@ -855,7 +842,7 @@ const esquemaRespostaQsms = z.object({
 
 const MENSAGEM_RESPOSTA: Record<"aceitou" | "sem_data", string> = {
   aceitou: "QSMS aceitou a data. Agendado.",
-  sem_data: "QSMS não tem data. Volta para combinar nova data com o supervisor.",
+  sem_data: "QSMS não tem data. Volta para Definir data.",
 };
 
 export async function registrarRespostaQsms(_anterior: Acao | null, formData: FormData): Promise<Acao> {
@@ -902,69 +889,10 @@ export async function registrarRespostaQsms(_anterior: Acao | null, formData: Fo
   if (d.resposta === "sugeriu") {
     return {
       ok: true,
-      mensagem: `QSMS sugeriu ${formatarData(d.data_sugerida)}. Agora confirme com o supervisor.`,
+      mensagem: `QSMS sugeriu ${formatarData(d.data_sugerida)}. O item voltou para Definir data: combine com o supervisor e envie de novo.`,
     };
   }
   return { ok: true, mensagem: MENSAGEM_RESPOSTA[d.resposta] };
-}
-
-// ---------------------------------------------------------------------------
-
-const esquemaRespostaSupervisor = z.object({
-  item_id: z.string().uuid(),
-  irmao_id: z.string().uuid().optional(),
-  aceitou: z.enum(["1", "0"], { message: "Diga se o supervisor aceitou a data." }),
-  nova_data: dataDeEnvio.optional(),
-  observacao: textoOpcional,
-});
-
-export async function registrarRespostaSupervisor(
-  _anterior: Acao | null,
-  formData: FormData
-): Promise<Acao> {
-  await exigirOperador();
-
-  const analise = esquemaRespostaSupervisor.safeParse({
-    item_id: formData.get("item_id"),
-    irmao_id: formData.get("irmao_id") || undefined,
-    aceitou: formData.get("aceitou"),
-    nova_data: formData.get("nova_data") || undefined,
-    observacao: formData.get("observacao") || undefined,
-  });
-  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
-
-  const { item_id, irmao_id, aceitou, nova_data, observacao } = analise.data;
-  const ids = lote(item_id, irmao_id);
-  const supabase = await criarClienteServidor();
-
-  if (aceitou === "1") {
-    const { error } = await supabase.rpc("fn_supervisor_aceitou", {
-      p_itens: ids,
-      p_observacao: observacao || null,
-    });
-    if (error) return { ok: false, erro: mensagemDeErro(error.message) };
-
-    ids.forEach((id) => revalidarPaineis(id));
-    return { ok: true, mensagem: "Supervisor aceitou. Agendado na data sugerida pelo QSMS." };
-  }
-
-  // Recusou: nova data ao QSMS, com o e-mail pronto.
-  if (!nova_data) return { ok: false, erro: "Informe a nova data para enviar ao QSMS." };
-
-  const { error } = await supabase.rpc("fn_enviar_data_qsms", {
-    p_itens: ids,
-    p_data: nova_data,
-    p_observacao: observacao || null,
-  });
-  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
-
-  ids.forEach((id) => revalidarPaineis(id));
-
-  const email = await emailDoLote(supabase, ids, (c, exames) => emailDataQsms(c, exames, nova_data));
-  const registro = `Supervisor recusou. Nova data ${formatarData(nova_data)} registrada como enviada ao QSMS.`;
-  return email
-    ? { ok: true, mensagem: `${registro} O e-mail está pronto para enviar.`, email }
-    : { ok: true, mensagem: registro + SEM_EMAIL };
 }
 
 // ---------------------------------------------------------------------------
@@ -1097,7 +1025,7 @@ export async function tratativaDevolvida(_anterior: Acao | null, formData: FormD
 const esquemaMover = z.object({
   item_id: z.string().uuid(),
   etapa: z.enum(
-    ["previsto", "data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica", "inapto_em_tratativa", "tratativa_com_qsms"],
+    ["previsto", "data_proposta", "agendado", "inapto_em_tratativa", "tratativa_com_qsms"],
     { message: "Escolha para qual etapa mover." }
   ),
   data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data.").optional(),

@@ -14,7 +14,6 @@ export type IdAcao =
   // principais
   | "enviar_data_qsms"
   | "registrar_resposta_qsms"
-  | "supervisor_respondeu"
   | "reenviar_email_qsms"
   | "registrar_resultado"
   | "concluir_documento"
@@ -34,7 +33,6 @@ export type AcaoLinha = { id: IdAcao; rotulo: string };
 const ROTULO: Record<IdAcao, string> = {
   enviar_data_qsms: "Enviar data ao QSMS",
   registrar_resposta_qsms: "Registrar resposta do QSMS",
-  supervisor_respondeu: "Registrar resposta do supervisor",
   reenviar_email_qsms: "Reenviar e-mail ao QSMS",
   registrar_resultado: "Registrar resultado",
   concluir_documento: "Anexar ASO e concluir",
@@ -53,11 +51,9 @@ const PRINCIPAL: Record<Etapa, IdAcao | null> = {
   // Etapa antiga, esvaziada pela conversão da 0028; mantém o botão por segurança.
   data_solicitada: "enviar_data_qsms",
   data_proposta: "registrar_resposta_qsms",
-  confirmando_supervisor: "supervisor_respondeu",
   // "Enviar à clínica" saiu da tela em 18/11/2026 (Matheus): o resultado é
   // registrado direto do agendado e o servidor grava o envio junto.
   agendado: "registrar_resultado",
-  enviado_clinica: "registrar_resultado",
   // Itens antigos: a etapa saiu do fluxo normal em 13/11 (spec 8 e 12b, item 4).
   aguardando_documento: "concluir_documento",
   inapto_em_tratativa: "enviar_tratativa_qsms",
@@ -78,9 +74,7 @@ const SECUNDARIAS: Record<Etapa, IdAcao[]> = {
   previsto: [...CONSULTA, "cancelar"],
   data_solicitada: [...CONSULTA, "cancelar"],
   data_proposta: ["reenviar_email_qsms", ...CONSULTA, "cancelar"],
-  confirmando_supervisor: [...CONSULTA, "cancelar"],
   agendado: ["registrar_falta", ...CONSULTA, "cancelar"],
-  enviado_clinica: [...CONSULTA, "cancelar"],
   aguardando_documento: [...CONSULTA, "cancelar"],
   inapto_em_tratativa: ["registrar_andamento", "registrar_resultado", "encerrar_inapto", ...CONSULTA],
   tratativa_com_qsms: ["tratativa_devolvida", "registrar_andamento", ...CONSULTA, "cancelar"],
@@ -97,9 +91,8 @@ const SECUNDARIAS: Record<Etapa, IdAcao[]> = {
 export type EntradaFaixa = { etapa: Etapa; rotulo: string };
 
 export const FAIXA_PARA_AGIR: readonly EntradaFaixa[] = [
-  { etapa: "previsto", rotulo: "Combinar data" },
+  { etapa: "previsto", rotulo: "Definir data" },
   { etapa: "data_proposta", rotulo: "Aguardando QSMS" },
-  { etapa: "confirmando_supervisor", rotulo: "Confirmar com supervisor" },
   { etapa: "agendado", rotulo: "Agendados" },
   { etapa: "inapto_em_tratativa", rotulo: "Inapto" },
   { etapa: "tratativa_com_qsms", rotulo: "Inapto — aguardando QSMS" },
@@ -117,7 +110,7 @@ export function entradasDaFaixa(papel: string): EntradaFaixa[] {
  * isso ficam nos botões próprios; quem está inapto só alterna na tratativa.
  * A mesma regra é conferida em `fn_mover_etapa`.
  */
-const MOVER_AGENDAMENTO: Etapa[] = ["previsto", "data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"];
+const MOVER_AGENDAMENTO: Etapa[] = ["previsto", "data_proposta", "agendado"];
 const MOVER_INAPTO: Etapa[] = ["inapto_em_tratativa", "tratativa_com_qsms"];
 
 export function destinosDeMover(etapa: Etapa): Etapa[] {

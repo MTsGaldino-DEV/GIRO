@@ -23,7 +23,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
-import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
+import { aplicarReducaoEtapas, aplicarSePendente } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -62,7 +62,6 @@ const FUNCOES_FLUXO = [
   "fn_registrar_data_supervisor",
   "fn_agendar",
   "fn_informar_dados",
-  "fn_enviar_clinica",
   "fn_registrar_desfecho",
   "fn_concluir_item",
   "fn_encerrar_inapto",
@@ -291,7 +290,7 @@ async function etapa(itemId) {
  * Com a trava, B espera e estoura o lock_timeout (55P03). Sem a trava, B chega
  * logo à checagem de etapa e falha com check_violation (23514) na hora. Depois
  * que A solta a linha, B falha por etapa (23514), sem ficar esperando. Em
- * nenhum caso a chamada escreve: o item não está em enviado_clinica.
+ * nenhum caso a chamada escreve: o item não está em etapa de resultado.
  * Nada é confirmado; os dois lados terminam em rollback. Timeouts em todas as
  * pontas: lock_timeout/statement_timeout nas sessões e um limite duro de 40 s.
  */
@@ -412,8 +411,10 @@ async function main() {
     await aplicarSePendente(
       client,
       "0028_acompanhamento.sql",
-      "select public.fn_transicao_valida('data_proposta','confirmando_supervisor') as aplicada"
+      "select to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null as aplicada"
     );
+    // 0034: sem confirmando_supervisor e enviado_clinica (o resultado sai do agendado).
+    await aplicarReducaoEtapas(client);
 
     const c = await cenario();
     const paraDataProposta = () =>
@@ -447,14 +448,13 @@ async function main() {
             `select fn_agendar($1, null, 'Clínica Teste', 'Rua Teste', null, current_date + 7, '08:00', false, null)`,
             [c.itemB]
           )) ??
-          (await tentar(`select fn_enviar_clinica($1, null)`, [c.itemB])) ??
           // 0021: "fez e apto" saiu de fn_registrar_desfecho (é de
           // fn_registrar_resultado, com o ASO); aqui vale qualquer outro desfecho.
           (await tentar(`select fn_registrar_desfecho($1, 'incompleto', null)`, [c.itemB]));
         const e = await etapa(c.itemB);
         // 0028: o desfecho incompleto volta a combinar data (previsto).
         if (!falha && e === "previsto") {
-          ok("supervisor A pode agendar, enviar à clínica e registrar desfecho em item da equipe B");
+          ok("supervisor A pode agendar e registrar desfecho em item da equipe B");
         } else {
           erro("supervisor A pode agendar, enviar à clínica e registrar desfecho em item da equipe B", falha ?? `etapa ${e}`);
         }
@@ -755,7 +755,7 @@ async function main() {
         await client.query(`update itens_pendencia set etapa = $2 where id = $1`, [c.itemB, final]);
       }
     };
-    const paraEnviadoClinica = montarEtapa("enviado_clinica");
+    const paraAgendado = montarEtapa("agendado");
 
     /** Chama fn_registrar_resultado; devolve { id, falha }. */
     const registrar = async ({
@@ -799,14 +799,14 @@ async function main() {
         const semData = await registrar({ dataDocumento: "null" });
         const e = await etapa(c.itemB);
         const n = await eventosDoA();
-        if (recusada(semUrl) && recusada(urlVazia) && recusada(semData) && e === "enviado_clinica" && n === 0) {
-          ok("fez_apto sem documento_url falha e o item continua em enviado_clinica");
+        if (recusada(semUrl) && recusada(urlVazia) && recusada(semData) && e === "agendado" && n === 0) {
+          ok("fez_apto sem documento_url falha e o item continua em agendado");
         } else {
-          erro("fez_apto sem documento_url falha e o item continua em enviado_clinica",
+          erro("fez_apto sem documento_url falha e o item continua em agendado",
             JSON.stringify({ semUrl: semUrl.falha, urlVazia: urlVazia.falha, semData: semData.falha, etapa: e, eventos: n }));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -815,10 +815,10 @@ async function main() {
         const r = await registrar({ dataDocumento: "public.hoje() + 1" });
         const e = await etapa(c.itemB);
         const n = await eventosDoA();
-        if (recusada(r) && e === "enviado_clinica" && n === 0) ok("fez_apto com data_documento futura falha");
+        if (recusada(r) && e === "agendado" && n === 0) ok("fez_apto com data_documento futura falha");
         else erro("fez_apto com data_documento futura falha", JSON.stringify({ falha: r.falha, etapa: e, eventos: n }));
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -827,10 +827,10 @@ async function main() {
         const r = await registrar({ resultado: "inapto" });
         const e = await etapa(c.itemB);
         const n = await eventosDoA();
-        if (recusada(r) && e === "enviado_clinica" && n === 0) ok("fez_apto com resultado inapto falha");
+        if (recusada(r) && e === "agendado" && n === 0) ok("fez_apto com resultado inapto falha");
         else erro("fez_apto com resultado inapto falha", JSON.stringify({ falha: r.falha, etapa: e, eventos: n }));
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -846,7 +846,7 @@ async function main() {
                       and p.data_vencimento = (public.hoje() - 3
                             + (t.periodicidade_meses || ' months')::interval)::date) as proximo,
                   (select count(*)::int from historico_item h
-                    where h.item_id = i.id and h.etapa_de = 'enviado_clinica'
+                    where h.item_id = i.id and h.etapa_de = 'agendado'
                       and h.etapa_para = 'concluido' and h.autor = $3) as historico
              from itens_pendencia i
              join tipos_requisito t on t.id = i.tipo_requisito_id
@@ -862,7 +862,7 @@ async function main() {
             r.falha ?? JSON.stringify(x));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     // 0020: a segunda chamada no mesmo item não pode gravar segundo evento.
@@ -882,7 +882,7 @@ async function main() {
             JSON.stringify({ primeira: primeira.falha, segunda: segunda.falha, codigo: segunda.codigo, etapa: e, eventos: n }));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -900,7 +900,7 @@ async function main() {
           erro("fez_apto com apto_com_restricao também conclui", r.falha ?? `etapa ${e}`);
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -909,10 +909,10 @@ async function main() {
         const r = await registrar();
         const e = await etapa(c.itemB);
         const n = await eventosDoA();
-        if (recusada(r) && e === "agendado" && n === 0) ok("fez_apto em item que está em agendado falha");
-        else erro("fez_apto em item que está em agendado falha", JSON.stringify({ falha: r.falha, etapa: e, eventos: n }));
+        if (recusada(r) && e === "previsto" && n === 0) ok("fez_apto em item que está em previsto falha");
+        else erro("fez_apto em item que está em previsto falha", JSON.stringify({ falha: r.falha, etapa: e, eventos: n }));
       },
-      montarEtapa("agendado")
+      montarEtapa("previsto")
     );
 
     await sessao(
@@ -929,7 +929,7 @@ async function main() {
             JSON.stringify({ falha: r.falha, id: r.id, etapa: e, eventos: n }));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -963,7 +963,7 @@ async function main() {
           erro("evento gravado tem registrado_por = uid do supervisor", r.falha ?? JSON.stringify(rows[0]));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -974,10 +974,10 @@ async function main() {
           [c.itemB]
         );
         // 0028: toda etapa aberta é do operador (QSMS deixou de ser dono de etapa).
-        if (rows[0]?.dono === "operador") ok("item em enviado_clinica fica com o operador em vw_itens_abertos");
-        else erro("item em enviado_clinica fica com o operador em vw_itens_abertos", `dono ${rows[0]?.dono}`);
+        if (rows[0]?.dono === "operador") ok("item em agendado fica com o operador em vw_itens_abertos");
+        else erro("item em agendado fica com o operador em vw_itens_abertos", `dono ${rows[0]?.dono}`);
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     await sessao(
@@ -994,7 +994,7 @@ async function main() {
           else erro("usuário sem perfil ativo NÃO executa fn_registrar_resultado", `outro motivo (${e.code}): ${e.message}`);
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
     // -----------------------------------------------------------------------
@@ -1281,17 +1281,17 @@ async function main() {
         const e1 = await etapa(c.itemB);
         const faltou = await rpc(`select fn_registrar_desfecho($1, 'faltou', null)`, [c.itemB]);
         const e2 = await etapa(c.itemB);
-        if (recusadaPorRegra(apto) && e1 === "enviado_clinica" && !faltou.falha && e2 === "previsto") {
+        if (recusadaPorRegra(apto) && e1 === "agendado" && !faltou.falha && e2 === "previsto") {
           ok("fn_registrar_desfecho recusa fez_apto; os outros desfechos continuam");
         } else {
           erro("fn_registrar_desfecho recusa fez_apto; os outros desfechos continuam",
             JSON.stringify({ apto: apto.falha, etapa1: e1, faltou: faltou.falha, etapa2: e2 }));
         }
       },
-      paraEnviadoClinica
+      paraAgendado
     );
 
-    for (const etapaInicial of ["agendado", "enviado_clinica"]) {
+    for (const etapaInicial of ["agendado"]) {
       await sessao(
         c.uidA,
         async () => {

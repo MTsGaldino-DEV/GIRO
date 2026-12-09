@@ -19,7 +19,7 @@ import { emailCancelarAgendamento, prepararEmail, type EmailPronto } from "@/lib
 export type Acao = { ok: true; mensagem: string; email?: EmailPronto } | { ok: false; erro: string };
 
 /** Etapas em que o QSMS já está envolvido no agendamento (spec 6.4). */
-const ETAPAS_COM_AGENDAMENTO = ["data_proposta", "confirmando_supervisor", "agendado"];
+const ETAPAS_COM_AGENDAMENTO = ["data_proposta", "agendado"];
 
 type Supabase = Awaited<ReturnType<typeof criarClienteServidor>>;
 

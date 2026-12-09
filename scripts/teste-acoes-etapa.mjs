@@ -19,9 +19,7 @@ const PRINCIPAL = {
   previsto: ["enviar_data_qsms", "Enviar data ao QSMS"],
   data_solicitada: ["enviar_data_qsms", "Enviar data ao QSMS"],
   data_proposta: ["registrar_resposta_qsms", "Registrar resposta do QSMS"],
-  confirmando_supervisor: ["supervisor_respondeu", "Registrar resposta do supervisor"],
   agendado: ["registrar_resultado", "Registrar resultado"],
-  enviado_clinica: ["registrar_resultado", "Registrar resultado"],
   aguardando_documento: ["concluir_documento", "Anexar ASO e concluir"],
   inapto_em_tratativa: ["enviar_tratativa_qsms", "Enviar ao QSMS"],
   tratativa_com_qsms: ["registrar_resultado", "Registrar resultado"],
@@ -35,9 +33,7 @@ const SECUNDARIAS = {
   previsto: ["perfil", "historico", "cancelar"],
   data_solicitada: ["perfil", "historico", "cancelar"],
   data_proposta: ["reenviar_email_qsms", "perfil", "historico", "cancelar"],
-  confirmando_supervisor: ["perfil", "historico", "cancelar"],
   agendado: ["registrar_falta", "perfil", "historico", "cancelar"],
-  enviado_clinica: ["perfil", "historico", "cancelar"],
   aguardando_documento: ["perfil", "historico", "cancelar"],
   inapto_em_tratativa: ["registrar_andamento", "registrar_resultado", "encerrar_inapto", "perfil", "historico"],
   tratativa_com_qsms: ["tratativa_devolvida", "registrar_andamento", "perfil", "historico", "cancelar"],
@@ -122,9 +118,9 @@ caso("etapa desconhecida não quebra: sem principal, só consulta", () => {
 });
 
 caso("mover: pula para qualquer etapa do agendamento", () => {
-  assert.deepEqual(destinosDeMover("previsto"), ["data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"]);
-  assert.deepEqual(destinosDeMover("agendado"), ["previsto", "data_proposta", "confirmando_supervisor", "enviado_clinica"]);
-  assert.equal(destinosDeMover("aguardando_documento").length, 5);
+  assert.deepEqual(destinosDeMover("previsto"), ["data_proposta", "agendado"]);
+  assert.deepEqual(destinosDeMover("agendado"), ["previsto", "data_proposta"]);
+  assert.equal(destinosDeMover("aguardando_documento").length, 3);
 });
 
 caso("mover: inapto só alterna na tratativa; encerrado não move", () => {
@@ -137,7 +133,7 @@ caso("mover: inapto só alterna na tratativa; encerrado não move", () => {
 caso("mover: quais destinos pedem data", () => {
   assert.equal(moverPedeData("previsto"), false);
   assert.equal(moverPedeData("tratativa_com_qsms"), false);
-  for (const e of ["data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"]) {
+  for (const e of ["data_proposta", "agendado"]) {
     assert.equal(moverPedeData(e), true, e);
   }
 });

@@ -8,7 +8,6 @@ import {
   FormularioEnviarTratativa,
   FormularioReenviarEmail,
   FormularioRespostaQsms,
-  FormularioRespostaSupervisor,
   FormularioTratativaDevolvida,
   ProvedorEmailPronto,
 } from "@/components/radar/formularios-acompanhamento";
@@ -91,15 +90,6 @@ export function AcoesItem({
         </>
       )}
 
-      {item.etapa === "confirmando_supervisor" && (
-        <Cartao
-          titulo="Registrar resposta do supervisor"
-          descricao="O QSMS sugeriu outra data. Confirme com o supervisor por fora do GIRO e registre a resposta."
-        >
-          <FormularioRespostaSupervisor item={item} />
-        </Cartao>
-      )}
-
       {item.etapa === "agendado" && (
         <>
           {/* Sem o passo "Enviar à clínica" (18/11/2026): depois do exame, o
@@ -123,17 +113,6 @@ export function AcoesItem({
             <FormularioComparecimento itemId={item.item_id} />
           </Cartao>
         </>
-      )}
-
-      {item.etapa === "enviado_clinica" && (
-        // O mesmo formulário da janela do Radar: a ficha e a lista não podem
-        // registrar o resultado de dois jeitos diferentes.
-        <Cartao
-          titulo={acoesDaEtapa(item.etapa).principal?.rotulo ?? "Registrar resultado"}
-          descricao="Só “fez e apto” encerra o ciclo, e já com o ASO anexado."
-        >
-          <FormularioResultado item={item} />
-        </Cartao>
       )}
 
       {item.etapa === "aguardando_documento" && (

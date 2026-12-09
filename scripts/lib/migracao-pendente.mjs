@@ -28,3 +28,19 @@ export async function aplicarSePendente(client, arquivo, sonda) {
   await client.query(sql);
   return true;
 }
+
+const SONDA_0028 = `select to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null as aplicada`;
+const SONDA_0032 = `select to_regprocedure('public.fn_mover_etapa(uuid,text,date,text)') is not null as aplicada`;
+const SONDA_0034 = `select (to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null
+  and to_regprocedure('public.fn_supervisor_aceitou(uuid[],text)') is null) as aplicada`;
+
+/**
+ * Carrega, se pendentes e nesta ordem, a 0028, a 0032 e a 0034 (redução de etapas).
+ * Os testes de banco que dependem do fluxo novo chamam esta função logo no início.
+ * @param {import("pg").Client} client cliente com transação aberta
+ */
+export async function aplicarReducaoEtapas(client) {
+  await aplicarSePendente(client, "0028_acompanhamento.sql", SONDA_0028);
+  await aplicarSePendente(client, "0032_mover_etapa.sql", SONDA_0032);
+  await aplicarSePendente(client, "0034_reduz_etapas.sql", SONDA_0034);
+}

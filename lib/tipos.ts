@@ -12,14 +12,18 @@ export type Etapa =
   | "previsto"
   | "data_solicitada"
   | "data_proposta"
-  | "confirmando_supervisor"
   | "agendado"
-  | "enviado_clinica"
   | "aguardando_documento"
   | "concluido"
   | "inapto_em_tratativa"
   | "tratativa_com_qsms"
   | "cancelado";
+
+/**
+ * Etapas aposentadas em 09/12/2026 (migration 0034). Nenhum item aberto fica nelas,
+ * mas linhas antigas do histórico ainda as citam e precisam de rótulo.
+ */
+export type EtapaAposentada = "confirmando_supervisor" | "enviado_clinica";
 
 /** Os cinco desfechos possíveis do exame (plano, seção 6.3). */
 export type Desfecho =
@@ -146,8 +150,8 @@ export interface Supervisor {
 
 export interface LinhaHistorico {
   id: string;
-  etapa_de: Etapa | null;
-  etapa_para: Etapa;
+  etapa_de: Etapa | EtapaAposentada | null;
+  etapa_para: Etapa | EtapaAposentada;
   autor: string | null;
   /** Supervisor em nome de quem o operador agiu (supervisor sem login no GIRO). */
   em_nome_de: string | null;

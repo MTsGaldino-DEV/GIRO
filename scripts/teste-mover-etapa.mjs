@@ -1,17 +1,17 @@
-// Teste do "Mover" do Radar (migration 0032).
+// Teste do "Mover" do Radar (migrations 0032 e 0034).
 //
 //   npm run teste:mover-etapa
 //
 // Só existe o banco de produção: tudo roda dentro de UMA transação que termina em
-// rollback. aplicarSePendente carrega a 0032 na própria transação enquanto o banco
-// não a tiver. Dados de teste: matrículas 999741 a 999760 e o e-mail
+// rollback. aplicarReducaoEtapas carrega a 0028, a 0032 e a 0034 na própria transação
+// enquanto o banco não as tiver. Dados de teste: matrículas 999741 a 999760 e o e-mail
 // mover-supervisor@exemplo.invalido.
 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { carregarEnv } from "./lib/env.mjs";
-import { aplicarSePendente } from "./lib/migracao-pendente.mjs";
+import { aplicarReducaoEtapas } from "./lib/migracao-pendente.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
@@ -70,7 +70,8 @@ async function main() {
   let carregou = false;
   await client.query("begin");
   try {
-    carregou = await aplicarSePendente(client, "0032_mover_etapa.sql", APLICADA);
+    carregou = !(await client.query(APLICADA)).rows[0].aplicada;
+    await aplicarReducaoEtapas(client);
     console.log(carregou ? "0032 carregada dentro da transação (será desfeita).\n" : "0032 já está aplicada.\n");
 
     const { rows: [aso] } = await client.query(`select id from tipos_requisito where nome = 'ASO Periódico'`);
@@ -116,11 +117,11 @@ async function main() {
 
       r = await mover(operador, id, "previsto");
       i = await ler(id);
-      confere(!r.erro && i.etapa === "previsto" && i.agendada === null, "volta para Combinar data e limpa a agenda", r.erro);
+      confere(!r.erro && i.etapa === "previsto" && i.agendada === null, "volta para Definir data e limpa a agenda", r.erro);
 
-      r = await mover(operador, id, "enviado_clinica", d.passada);
+      r = await mover(operador, id, "agendado", d.passada);
       i = await ler(id);
-      confere(!r.erro && i.etapa === "enviado_clinica" && i.agendada === d.passada, "-> Exame feito", r.erro);
+      confere(!r.erro && i.etapa === "agendado" && i.agendada === d.passada, "-> Agendado com data passada (exame já feito)", r.erro);
     }
 
     console.log("\nCada etapa grava a data que os próximos botões usam");
@@ -128,9 +129,7 @@ async function main() {
       const id = await item();
       let r = await mover(operador, id, "data_proposta", d.futura);
       confere(!r.erro && (await ler(id)).proposta === d.futura, "Aguardando QSMS grava a data enviada", r.erro);
-      r = await mover(operador, id, "confirmando_supervisor", d.futura);
-      confere(!r.erro && (await ler(id)).sugerida === d.futura, "Confirmando grava a data sugerida", r.erro);
-      r = await como(operador, "select public.fn_supervisor_aceitou(array[$1]::uuid[])", [id]);
+      r = await como(operador, "select public.fn_registrar_resposta_qsms(array[$1]::uuid[], 'aceitou')", [id]);
       confere(!r.erro && (await ler(id)).etapa === "agendado", "o botão seguinte funciona depois do Mover", r.erro);
     }
 
@@ -143,11 +142,9 @@ async function main() {
       confere(/data/i.test(r.erro ?? ""), "Agendado sem data", r.erro);
       r = await mover(operador, id, "data_proposta", d.passada);
       confere(/passado/i.test(r.erro ?? ""), "data enviada no passado", r.erro);
-      r = await mover(operador, id, "enviado_clinica", d.futura);
-      confere(/futuro/i.test(r.erro ?? ""), "exame feito no futuro", r.erro);
       r = await mover(operador, id, "previsto");
       confere(/já está/i.test(r.erro ?? ""), "mesma etapa", r.erro);
-      for (const destino of ["concluido", "cancelado", "inapto_em_tratativa", "qualquer_coisa"]) {
+      for (const destino of ["concluido", "cancelado", "inapto_em_tratativa", "qualquer_coisa", "confirmando_supervisor", "enviado_clinica"]) {
         r = await mover(operador, id, destino, d.hoje);
         confere(!!r.erro, `não move para ${destino}`);
       }

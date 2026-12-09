@@ -54,7 +54,7 @@ const COLABORADORES = [
   { matricula: 90015, nome: "Igor Barbosa Siqueira", cargo: "Supervisor Comercial II", cpf: "67676767676", estagio: "concluido", offset: 100 },
   // Fase 1: os estados novos da máquina (plano de ação, seção 6.2).
   { matricula: 90016, nome: "Leandro Pires Andrade", cargo: "Instalador Reparador Rede I", cpf: "78787878787", estagio: "data_solicitada", offset: 35 },
-  { matricula: 90017, nome: "Simone Cardoso Batista", cargo: "Instalador Serviços Comerc I", cpf: "89898989898", estagio: "enviado_clinica", offset: 18 },
+  { matricula: 90017, nome: "Simone Cardoso Batista", cargo: "Instalador Serviços Comerc I", cpf: "89898989898", estagio: "agendado", offset: 18 },
   { matricula: 90018, nome: "Wagner Duarte Machado", cargo: "Instalador Reparador Rede IV", cpf: "10101010101", estagio: "inapto_em_tratativa", offset: -12 },
   { matricula: 90019, nome: "Elaine Moreira Sampaio", cargo: "Assistente Administrativo II", cpf: "13131313131", estagio: "cancelado", offset: 70 },
   // Sem vigência e fora de qualquer processo: o ponto cego puro (semáforo preto).
@@ -215,21 +215,6 @@ async function criarHistoricoDoColaborador(colaboradorId, tipoRequisitoId, c) {
     await inserirItem(colaboradorId, tipoRequisitoId, {
       etapa: "data_solicitada",
       data_vencimento: vencimento,
-    });
-    return;
-  }
-
-  if (c.estagio === "enviado_clinica") {
-    await inserirItem(colaboradorId, tipoRequisitoId, {
-      etapa: "enviado_clinica",
-      data_vencimento: vencimento,
-      data_liberacao_proposta: iso(addDays(hoje, -3)),
-      clinica: "ENGESEG",
-      endereco: "Rua Fictícia, 100 — Gov. Valadares",
-      medico: "Dr. João Teste",
-      data_agendada: iso(hoje),
-      hora_agendada: "08:00",
-      dados_informados_em: new Date(hoje.getTime() - 86400000).toISOString(),
     });
     return;
   }
