@@ -1505,3 +1505,9 @@ Substitui o "ainda não autorizou enviar nada para fora" acima.
 - Escolhas do Claude, a confirmar: Finalizado, Cancelado e Inapto ficam fora do Mover (botões próprios); quem está inapto só alterna entre as duas etapas da tratativa; todo operador pode mover.
 - Verificado: `typecheck`; `teste:mover-etapa` 25/0 (transação desfeita); `teste:acoes`, `teste:abas`, `teste:radar-linha`, `teste:acompanhamento-ui`. Não visto no navegador.
 - **Pendente:** aplicar com `npm run db:push -- --only 0032` (pedir autorização) **antes** de publicar o app; commit e push.
+
+## Publicação de Mover e Excluir exame — 09/12/2026 (Claude)
+
+- Com autorização de Matheus: `db:push --only 0031,0032` aplicado (ok) e commit `312acfc` enviado para `main`. Os dois "Pendente" acima (aplicar, commit e push) estão resolvidos.
+- Depois de aplicar: `teste:mover-etapa` 24/0, `teste:excluir-exame` 14/0, `tsc` limpo.
+- Pendente: conferir as telas no navegador (botão "Mover" no Radar e "Excluir exame" no perfil), ainda não vistas.
