@@ -412,10 +412,10 @@ function janelaDePaginas(atual: number, ultima: number): number[] {
   return paginas;
 }
 
-/** Sigla e complemento de cada exame; requisito fora do mapa aparece pelo nome. */
-const SELO_DO_REQUISITO: Record<string, { sigla: string; nome: string; classe: string }> = {
-  "ASO Periódico": { sigla: "ASO", nome: "Periódico", classe: "selo-requisito--aso" },
-  "Avaliação Psicossocial (AVP)": { sigla: "AVP", nome: "Psicossocial", classe: "selo-requisito--avp" },
+/** Sigla de cada exame; requisito fora do mapa aparece pelo nome. */
+const SELO_DO_REQUISITO: Record<string, { sigla: string; classe: string }> = {
+  "ASO Periódico": { sigla: "ASO", classe: "selo-requisito--aso" },
+  "Avaliação Psicossocial (AVP)": { sigla: "AVP", classe: "selo-requisito--avp" },
 };
 
 /**
@@ -426,12 +426,7 @@ const SELO_DO_REQUISITO: Record<string, { sigla: string; nome: string; classe: s
 function SeloRequisito({ requisito }: { requisito: string }) {
   const selo = SELO_DO_REQUISITO[requisito];
   if (!selo) return <span className="selo-requisito selo-requisito--avp">{requisito}</span>;
-  return (
-    <>
-      <span className={`selo-requisito ${selo.classe}`}>{selo.sigla}</span>
-      <span className="block mt-0.5 text-caption text-ink-muted">{selo.nome}</span>
-    </>
-  );
+  return <span className={`selo-requisito ${selo.classe}`}>{selo.sigla}</span>;
 }
 
 /**
