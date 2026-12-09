@@ -86,10 +86,11 @@ export function aplicarRegrasRadar<Q extends PostgrestFilterBuilder<any, any, an
 export function montarConsultaItens(
   supabase: SupabaseClient,
   filtros: FiltrosPainel,
-  supervisorIdPerfil: string | null = null
+  supervisorIdPerfil: string | null = null,
+  colunas = "*"
 ) {
   let consulta = aplicarRegrasRadar(
-    supabase.from("vw_itens_abertos").select("*", { count: "exact" }),
+    supabase.from("vw_itens_abertos").select(colunas, { count: "exact" }),
     filtros,
     supervisorIdPerfil
   );
@@ -125,10 +126,27 @@ export function montarConsultaItens(
   if (filtros.supervisor === SEM_SUPERVISOR) consulta = consulta.is("supervisor_id", null);
   else if (filtros.supervisor) consulta = consulta.eq("supervisor_id", filtros.supervisor);
 
-  const pagina = Math.max(1, Number(filtros.pagina) || 1);
-  const inicio = (pagina - 1) * POR_PAGINA;
+  // Sem paginar aqui: a página é cortada depois de juntar as tarefas de cada
+  // colaborador (ver `buscarPaginaItens`). O teto é o limite de linhas do PostgREST.
+  return consulta.range(0, LIMITE_LINHAS - 1);
+}
 
-  return consulta.range(inicio, inicio + POR_PAGINA - 1);
+/** Máximo de itens que uma consulta do Radar traz (padrão do PostgREST). */
+const LIMITE_LINHAS = 1000;
+
+/**
+ * Junta as tarefas do mesmo colaborador: a primeira aparição define o lugar e
+ * as demais vêm logo abaixo, mantendo a ordem em que chegaram. Sem isto, quem
+ * tem ASO e AVP aparece em duas posições da fila, com outras pessoas no meio.
+ */
+export function agruparPorColaborador<T extends { colaborador_id: string }>(linhas: T[]): T[] {
+  const grupos = new Map<string, T[]>();
+  for (const linha of linhas) {
+    const grupo = grupos.get(linha.colaborador_id);
+    if (grupo) grupo.push(linha);
+    else grupos.set(linha.colaborador_id, [linha]);
+  }
+  return [...grupos.values()].flat();
 }
 
 export interface PaginaItens {
@@ -168,11 +186,24 @@ export async function buscarPaginaItens(
   if (filtros.equipe === "minha" && !supervisorIdPerfil) {
     return { itens: [], total: 0, erro: null };
   }
-  const { data, error, count } = await montarConsultaItens(supabase, filtros, supervisorIdPerfil);
+  // 1) Só a ordem: id e colaborador de todos os itens do filtro, já na ordem
+  //    pedida. Barato mesmo com centenas de linhas.
+  const ordem = await montarConsultaItens(supabase, filtros, supervisorIdPerfil, "item_id, colaborador_id");
+  if (ordem.error) return { itens: [], total: 0, erro: ordem.error.message };
+
+  const agrupados = agruparPorColaborador((ordem.data ?? []) as unknown as { item_id: string; colaborador_id: string }[]);
+  const pagina = Math.max(1, Number(filtros.pagina) || 1);
+  const ids = agrupados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA).map((l) => l.item_id);
+  if (ids.length === 0) return { itens: [], total: agrupados.length, erro: null };
+
+  // 2) Os dados completos só da página, recolocados na ordem agrupada.
+  const { data, error } = await supabase.from("vw_itens_abertos").select("*").in("item_id", ids);
+  if (error) return { itens: [], total: agrupados.length, erro: error.message };
+  const porId = new Map((data as unknown as ItemAberto[]).map((i) => [i.item_id, i]));
   return {
-    itens: (data ?? []) as ItemAberto[],
-    total: count ?? 0,
-    erro: error?.message ?? null,
+    itens: ids.map((id) => porId.get(id)).filter((i): i is ItemAberto => !!i),
+    total: agrupados.length,
+    erro: null,
   };
 }
 

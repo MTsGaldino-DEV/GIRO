@@ -6,6 +6,7 @@ import {
   resolverEquipe,
   equipeSemVinculo,
   filtrosParaBusca,
+  agruparPorColaborador,
 } from "../lib/consulta-itens.ts";
 
 let falhas = 0;
@@ -68,6 +69,23 @@ caso("URL: equipe diferente do padrão aparece e volta igual", () => {
 });
 caso("URL: sem padrão informado mantém equipe", () =>
   assert.equal(filtrosParaBusca({ equipe: "minha" }), "equipe=minha"));
+
+caso("agruparPorColaborador: a 2ª tarefa vem logo abaixo da 1ª", () => {
+  const linhas = [
+    { colaborador_id: "edgar", requisito: "ASO" },
+    { colaborador_id: "bruno", requisito: "ASO" },
+    { colaborador_id: "edgar", requisito: "AVP" },
+    { colaborador_id: "ana", requisito: "ASO" },
+  ];
+  assert.deepEqual(
+    agruparPorColaborador(linhas).map((l) => l.colaborador_id + ":" + l.requisito),
+    ["edgar:ASO", "edgar:AVP", "bruno:ASO", "ana:ASO"]
+  );
+});
+caso("agruparPorColaborador: sem repetidos, a ordem não muda", () => {
+  const linhas = [{ colaborador_id: "a" }, { colaborador_id: "b" }, { colaborador_id: "c" }];
+  assert.deepEqual(agruparPorColaborador(linhas), linhas);
+});
 
 if (falhas) {
   console.log(`\n${falhas} falha(s)`);
