@@ -7,6 +7,9 @@ export const COLUNAS_ORDENAVEIS = {
   nome: { coluna: "nome", ascPadrao: true },
   vencimento: { coluna: "data_vencimento", ascPadrao: true },
   status: { coluna: "peso_status", ascPadrao: true },
+  // Dias que faltam: vencido há mais tempo (mais negativo) primeiro. Sem
+  // registro não tem dias e conta como o mais urgente, como na ordem padrão.
+  faltam: { coluna: "dias_restantes", ascPadrao: true },
 } as const;
 
 export type ChaveOrdenacao = keyof typeof COLUNAS_ORDENAVEIS;
@@ -99,7 +102,13 @@ export function montarConsultaItens(
   const direcao = filtros.dir === "desc" ? "desc" : "asc";
 
   if (ordem) {
-    consulta = consulta.order(COLUNAS_ORDENAVEIS[ordem].coluna, { ascending: direcao === "asc" });
+    const crescente = direcao === "asc";
+    consulta = consulta.order(COLUNAS_ORDENAVEIS[ordem].coluna, {
+      ascending: crescente,
+      // Sem dias (sem registro) acompanha o sentido: primeiro no crescente,
+      // último no decrescente. Nas demais colunas não há nulos.
+      nullsFirst: crescente,
+    });
   } else {
     // Padrão: a coluna "Faltam". Sem registro primeiro (peso 0, sem dias) e,
     // depois, quem está vencido há mais tempo (dias_restantes mais negativo),

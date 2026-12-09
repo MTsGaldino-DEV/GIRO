@@ -314,7 +314,7 @@ export function GradeItens({
                     <th scope="col">Supervisor</th>
                     {cabecalho("vencimento", "Vencimento")}
                     {cabecalho("status", "Status")}
-                    <th scope="col">Faltam</th>
+                    {cabecalho("faltam", "Faltam")}
                     {abaAgendado && <th scope="col">Agendado para</th>}
                     <th scope="col">Parado há</th>
                     <th scope="col">Etapa</th>
