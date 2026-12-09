@@ -73,7 +73,14 @@ export function totalDePaginas(total: number): number {
  * a vencer primeiro.
  */
 export function montarConsultaGeset(supabase: SupabaseClient, filtros: FiltrosGeset) {
-  const { busca, requisito, pagina } = normalizarFiltrosGeset(filtros);
+  const { pagina } = normalizarFiltrosGeset(filtros);
+  const inicio = (pagina - 1) * POR_PAGINA_GESET;
+  return montarConsultaGesetSemPagina(supabase, filtros).range(inicio, inicio + POR_PAGINA_GESET - 1);
+}
+
+/** Busca, filtro e ordem da fila, sem recorte de página (a exportação lê tudo). */
+function montarConsultaGesetSemPagina(supabase: SupabaseClient, filtros: FiltrosGeset) {
+  const { busca, requisito } = normalizarFiltrosGeset(filtros);
 
   let consulta = supabase
     .from("vw_pendencias_geset")
@@ -90,9 +97,32 @@ export function montarConsultaGeset(supabase: SupabaseClient, filtros: FiltrosGe
       : consulta.ilike("nome", `%${busca}%`);
   }
   if (requisito) consulta = consulta.eq("requisito", requisito);
+  return consulta;
+}
 
-  const inicio = (pagina - 1) * POR_PAGINA_GESET;
-  return consulta.range(inicio, inicio + POR_PAGINA_GESET - 1);
+/** Tamanho do lote da exportação: o PostgREST corta resposta em 1000 linhas por padrão. */
+export const LOTE_EXPORTACAO_GESET = 1000;
+
+/**
+ * Toda a fila que casa com busca e requisito, ignorando a página — é o que o
+ * "Exportar CSV" baixa. Lê em lotes na mesma ordem da lista. Em erro devolve
+ * `erro` e nenhuma linha: arquivo parcial passaria por completo.
+ */
+export async function buscarTodasPendenciasGeset(
+  supabase: SupabaseClient,
+  filtros: FiltrosGeset
+): Promise<{ linhas: PendenciaGeset[]; erro: string | null }> {
+  const linhas: PendenciaGeset[] = [];
+  for (let inicio = 0; ; inicio += LOTE_EXPORTACAO_GESET) {
+    const { data, error } = await montarConsultaGesetSemPagina(supabase, filtros).range(
+      inicio,
+      inicio + LOTE_EXPORTACAO_GESET - 1
+    );
+    if (error) return { linhas: [], erro: error.message };
+    const lote = (data ?? []) as PendenciaGeset[];
+    linhas.push(...lote);
+    if (lote.length < LOTE_EXPORTACAO_GESET) return { linhas, erro: null };
+  }
 }
 
 export interface GrupoGeset {

@@ -11,7 +11,10 @@ import {
   agruparPorColaborador,
   buscarPendenciasGeset,
   contarPendenciasGeset,
+  buscarTodasPendenciasGeset,
+  LOTE_EXPORTACAO_GESET,
 } from "../lib/consulta-geset.ts";
+import { campoCsv, pendenciasParaCsv, nomeArquivoCsvGeset } from "../lib/csv-geset.ts";
 
 let falhas = 0;
 const pendentes = [];
@@ -204,6 +207,110 @@ caso("contar: erro devolve null, nunca 0", async () => {
 caso("contar: contagem ausente sem erro devolve null", async () => {
   const c = clienteFalso({ data: null, error: null, count: null });
   assert.equal(await contarPendenciasGeset(c), null);
+});
+
+// --- exportação CSV --------------------------------------------------------
+const pend = (n, extra = {}) => ({
+  evento_id: `e${n}`,
+  colaborador_id: `c${n}`,
+  matricula: 1000 + n,
+  nome: `Pessoa ${n}`,
+  cargo: "Eletricista",
+  requisito: "ASO Periódico",
+  data_documento: "2026-11-05",
+  data_vencimento: "2027-11-05",
+  dias_restantes: 330,
+  foto_url: null,
+  supervisor_nome: "Carlos",
+  geset_cobrado_em: null,
+  dias_desde_conclusao: 4,
+  ...extra,
+});
+
+/** Cliente que responde um lote por `range`, como o PostgREST faz. */
+function clienteEmLotes(total) {
+  const faixas = [];
+  let faixa = null;
+  const construtor = new Proxy(
+    {},
+    {
+      get(_, metodo) {
+        if (metodo === "then") {
+          return (ok, falha) => {
+            const [ini, fim] = faixa;
+            faixas.push([ini, fim]);
+            const data = [];
+            for (let i = ini; i <= Math.min(fim, total - 1); i++) data.push(pend(i));
+            return Promise.resolve({ data, error: null }).then(ok, falha);
+          };
+        }
+        return (...args) => {
+          if (metodo === "range") faixa = args;
+          return construtor;
+        };
+      },
+    }
+  );
+  return { faixas, from: () => construtor };
+}
+
+caso("exportar: lê tudo em lotes de 1000 e para no lote curto", async () => {
+  const c = clienteEmLotes(2300);
+  const r = await buscarTodasPendenciasGeset(c, { pagina: 4 });
+  assert.equal(r.erro, null);
+  assert.equal(r.linhas.length, 2300);
+  assert.equal(LOTE_EXPORTACAO_GESET, 1000);
+  assert.deepEqual(c.faixas, [[0, 999], [1000, 1999], [2000, 2999]]);
+});
+caso("exportar: lote exato de 1000 pede mais um e termina vazio", async () => {
+  const c = clienteEmLotes(1000);
+  const r = await buscarTodasPendenciasGeset(c, {});
+  assert.equal(r.linhas.length, 1000);
+  assert.equal(c.faixas.length, 2);
+});
+caso("exportar: respeita busca e requisito, ignora a página", () => {
+  const c = clienteFalso();
+  return buscarTodasPendenciasGeset(c, { busca: "ana", requisito: "ASO Periódico", pagina: 3 }).then(() => {
+    assert.ok(c.chamadas.some((x) => x[0] === "ilike" && x[1] === "nome"));
+    assert.ok(c.chamadas.some((x) => x[0] === "eq" && x[1] === "requisito"));
+    assert.deepEqual(c.chamadas.at(-1), ["range", 0, 999]);
+  });
+});
+caso("exportar: erro devolve mensagem e nenhuma linha", async () => {
+  const c = clienteFalso({ data: null, error: { message: "boom" }, count: null });
+  assert.deepEqual(await buscarTodasPendenciasGeset(c, {}), { linhas: [], erro: "boom" });
+});
+
+const LF = String.fromCharCode(10);
+const CRLF = String.fromCharCode(13, 10);
+caso("csv: campo com separador, aspas ou quebra vai entre aspas", () => {
+  assert.equal(campoCsv("a;b"), '"a;b"');
+  assert.equal(campoCsv('diz "oi"'), '"diz ""oi"""');
+  assert.equal(campoCsv("a" + LF + "b"), '"a' + LF + 'b"');
+  assert.equal(campoCsv("simples"), "simples");
+  assert.equal(campoCsv(null), "");
+  assert.equal(campoCsv(1007), "1007");
+});
+caso("csv: texto que viraria fórmula no Excel ganha apóstrofo", () => {
+  assert.equal(campoCsv("=1+1"), "'=1+1");
+  assert.equal(campoCsv("@x"), "'@x");
+  assert.equal(campoCsv("-2"), "'-2");
+});
+caso("csv: BOM, cabeçalho, CRLF, datas dd/mm/aaaa e 'Nunca' para sem cobrança", () => {
+  const csv = pendenciasParaCsv([pend(1), pend(2, { supervisor_nome: null, cargo: null, geset_cobrado_em: "2026-12-03T15:00:00+00:00" })]);
+  assert.ok(csv.startsWith(String.fromCharCode(0xfeff) + "Matrícula;Colaborador;Cargo;Supervisor;Requisito;"));
+  const linhas = csv.split(CRLF);
+  assert.equal(linhas.length, 4); // cabeçalho, 2 linhas e a quebra final
+  assert.equal(linhas[1], "1001;Pessoa 1;Eletricista;Carlos;ASO Periódico;05/11/2026;05/11/2027;4;Nunca");
+  assert.equal(linhas[2], "1002;Pessoa 2;;Sem supervisor;ASO Periódico;05/11/2026;05/11/2027;4;03/12/2026");
+  assert.equal(linhas[3], "");
+});
+caso("csv: fila vazia gera só o cabeçalho", () => {
+  assert.equal(pendenciasParaCsv([]).split(CRLF).length, 2);
+});
+caso("csv: nome do arquivo leva a data local", () => {
+  assert.equal(nomeArquivoCsvGeset(new Date(2026, 11, 9)), "falta-lancar-geset-2026-12-09.csv");
+  assert.equal(nomeArquivoCsvGeset(new Date(2026, 0, 5)), "falta-lancar-geset-2026-01-05.csv");
 });
 
 await Promise.all(pendentes);

@@ -7,11 +7,13 @@ import { criarClienteNavegador } from "@/lib/supabase/browser";
 import {
   POR_PAGINA_GESET,
   buscarPendenciasGeset,
+  buscarTodasPendenciasGeset,
   filtrosGesetParaBusca,
   totalDePaginas,
   type FiltrosGeset,
   type PaginaGeset,
 } from "@/lib/consulta-geset";
+import { nomeArquivoCsvGeset, pendenciasParaCsv } from "@/lib/csv-geset";
 import { BUCKET_FOTOS } from "@/lib/storage";
 import { diasParadosTexto, formatarData, formatarDataFuso } from "@/lib/dominio";
 import { cobrarQsms, marcarGeset } from "@/app/(app)/qsms/geset-acoes";
@@ -63,6 +65,7 @@ export function ListaGeset({
   const [fotos, setFotos] = useState<Record<string, string>>(fotosIniciais);
   const [carregando, setCarregando] = useState(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
+  const [exportando, setExportando] = useState(false);
 
   const primeiraRenderizacao = useRef(true);
   // Descarta resposta antiga que chegou depois de uma nova.
@@ -180,6 +183,41 @@ export function ListaGeset({
     await buscar(filtrosAtuais.current);
   }
 
+  /**
+   * "Exportar CSV": baixa a fila inteira que casa com a busca e o requisito da
+   * tela (não só a página aberta). Lê direto do Postgres, como a lista; a RLS
+   * decide o que volta.
+   */
+  async function exportarCsv() {
+    setExportando(true);
+    try {
+      const { linhas, erro } = await buscarTodasPendenciasGeset(criarClienteNavegador(), filtrosAtuais.current);
+      if (erro) {
+        setAviso({ tipo: "erro", mensagem: `Não foi possível exportar: ${erro}` });
+        return;
+      }
+      if (linhas.length === 0) {
+        setAviso({ tipo: "erro", mensagem: "Não há nada para exportar com esse filtro." });
+        return;
+      }
+      const arquivo = new Blob([pendenciasParaCsv(linhas)], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(arquivo);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = nomeArquivoCsvGeset();
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      focarAvisoSePerdido.current = true;
+      setAviso({ tipo: "ok", mensagem: `CSV gerado com ${linhas.length} ${linhas.length === 1 ? "linha" : "linhas"}.` });
+    } catch {
+      setAviso({ tipo: "erro", mensagem: "Não foi possível exportar agora. Tente de novo." });
+    } finally {
+      setExportando(false);
+    }
+  }
+
   // Busca com 300 ms de espera depois da última tecla.
   const [texto, setTexto] = useState(filtros.busca ?? "");
   useEffect(() => {
@@ -250,6 +288,16 @@ export function ListaGeset({
               Limpar filtros
             </button>
           )}
+
+          <button
+            type="button"
+            className="btn btn--secondary ml-auto"
+            onClick={() => void exportarCsv()}
+            disabled={exportando || pagina.total === 0}
+            aria-busy={exportando}
+          >
+            {exportando ? "Gerando…" : "Exportar CSV"}
+          </button>
         </div>
       </div>
 

@@ -1511,3 +1511,17 @@ Substitui o "ainda não autorizou enviar nada para fora" acima.
 - Com autorização de Matheus: `db:push --only 0031,0032` aplicado (ok) e commit `312acfc` enviado para `main`. Os dois "Pendente" acima (aplicar, commit e push) estão resolvidos.
 - Depois de aplicar: `teste:mover-etapa` 24/0, `teste:excluir-exame` 14/0, `tsc` limpo.
 - Pendente: conferir as telas no navegador (botão "Mover" no Radar e "Excluir exame" no perfil), ainda não vistas.
+
+## Classificar colunas na lista de Colaboradores — 09/12/2026 (Claude)
+
+- Pedido de Matheus: poder classificar as colunas da lista de Colaboradores (`/colaboradores`).
+- Feito: cabeçalhos clicáveis em Colaborador (nome), Matrícula, Cargo, Supervisor e Status, reaproveitando `CabecalhoOrdenavel` do Radar (agora exportado de `components/grade-itens.tsx`, com `className`). Clique 1 = crescente, 2 = decrescente, 3 = volta à ordem padrão (alfabética pelo nome). Estado em `?ordem=…&dir=…` (`lib/regras-colaboradores.ts`: `comparadorPessoas`, `normalizarFiltros`, `filtrosParaBusca`).
+- Escolhas do Claude, a confirmar: Status crescente = pior primeiro (ordem do semáforo; mesmo status, menos dias primeiro); matrícula é numérica; cargo/supervisor vazios ficam sempre no fim; em Desligados a coluna Situação não classifica.
+- Verificado: `teste:colaboradores` (inclui 8 casos novos) e `tsc --noEmit` limpos. Não visto no navegador. Sem commit.
+
+## Exportar CSV da fila "Falta lançar no GESET" — 09/12/2026 (Claude)
+
+- Pedido de Matheus: botão para extrair em CSV a aba "Falta lançar no GESET" (Radar, `?fila=geset`).
+- Feito: botão "Exportar CSV" no cartão de filtros de `components/geset/lista-geset.tsx`. Baixa a fila inteira que casa com a busca e o requisito da tela (ignora a página), lendo em lotes de 1000 (`buscarTodasPendenciasGeset` em `lib/consulta-geset.ts`). O CSV é gerado em `lib/csv-geset.ts`: separador `;`, UTF-8 com BOM, CRLF, datas dd/mm/aaaa, proteção contra fórmula do Excel (apóstrofo em texto que começa com `=+-@`). Arquivo `falta-lancar-geset-AAAA-MM-DD.csv`.
+- Colunas (escolha do Claude, a confirmar): Matrícula, Colaborador, Cargo, Supervisor, Requisito, Data do documento, Vencimento, Concluído há (dias), Última cobrança.
+- Verificado: `teste:geset-ui` (inclui 10 casos novos) e `tsc --noEmit` limpos. Não visto no navegador. Sem commit.

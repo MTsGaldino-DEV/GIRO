@@ -110,6 +110,8 @@ caso("normalizar: padrão é Ativos, UEN inteira, página 1 (qsms)", () => {
     supervisor: undefined,
     situacao: "ativos",
     equipe: "todas",
+    ordem: undefined,
+    dir: undefined,
     pagina: 1,
   });
 });
@@ -447,6 +449,62 @@ caso("ida e volta: o que sai de filtrosParaBusca volta igual por normalizarFiltr
   };
   const url = Object.fromEntries(new URLSearchParams(filtrosParaBusca(original, "minha")));
   assert.deepEqual(normalizarFiltros(url, supervisor), original);
+});
+
+// --- classificar colunas -----------------------------------------------------
+const ordenado = (extra) => nomes(filtrarPessoas(pessoas, filtros(extra), null));
+
+caso("classificar: sem ordem, continua alfabética pelo nome", () => {
+  assert.deepEqual(ordenado({}), ["Álvaro Dias", "Ana Souza", "Bruno Lima", "Carla Mendes", "Daniel Rocha"]);
+});
+
+caso("classificar: nome, crescente e decrescente", () => {
+  assert.deepEqual(ordenado({ ordem: "nome", dir: "asc" }), ["Álvaro Dias", "Ana Souza", "Bruno Lima", "Carla Mendes", "Daniel Rocha"]);
+  assert.deepEqual(ordenado({ ordem: "nome", dir: "desc" }), ["Daniel Rocha", "Carla Mendes", "Bruno Lima", "Ana Souza", "Álvaro Dias"]);
+});
+
+caso("classificar: matrícula é numérica (100 antes de 1000)", () => {
+  assert.deepEqual(ordenado({ ordem: "matricula" }), ["Ana Souza", "Bruno Lima", "Álvaro Dias", "Carla Mendes", "Daniel Rocha"]);
+  assert.deepEqual(ordenado({ ordem: "matricula", dir: "desc" }), ["Daniel Rocha", "Carla Mendes", "Álvaro Dias", "Bruno Lima", "Ana Souza"]);
+});
+
+caso("classificar: status crescente = pior primeiro; sem registro vem antes de vencido", () => {
+  assert.deepEqual(ordenado({ ordem: "status", dir: "asc" }), ["Carla Mendes", "Ana Souza", "Bruno Lima", "Álvaro Dias", "Daniel Rocha"]);
+  assert.deepEqual(ordenado({ ordem: "status", dir: "desc" }), ["Daniel Rocha", "Álvaro Dias", "Bruno Lima", "Ana Souza", "Carla Mendes"]);
+});
+
+caso("classificar: status empatado desempata por menos dias", () => {
+  const dois = montarPessoas(
+    [colab("x1", 1, "Zeca"), colab("x2", 2, "Abel")],
+    [linha("x1", "ASO Periódico", "atencao", 10), linha("x2", "ASO Periódico", "atencao", 25)]
+  );
+  const f = filtros({ ordem: "status", dir: "asc" });
+  assert.deepEqual(nomes(filtrarPessoas(dois, f, null)), ["Zeca", "Abel"]);
+});
+
+caso("classificar: sem cargo/supervisor fica no fim nas duas direções", () => {
+  assert.equal(ordenado({ ordem: "cargo", dir: "asc" }).at(-1), "Daniel Rocha");
+  assert.equal(ordenado({ ordem: "cargo", dir: "desc" }).at(-1), "Daniel Rocha");
+  assert.deepEqual(ordenado({ ordem: "supervisor", dir: "asc" }), ["Ana Souza", "Bruno Lima", "Álvaro Dias", "Carla Mendes", "Daniel Rocha"]);
+  assert.deepEqual(ordenado({ ordem: "supervisor", dir: "desc" }), ["Álvaro Dias", "Ana Souza", "Bruno Lima", "Carla Mendes", "Daniel Rocha"]);
+});
+
+caso("classificar: normalizar descarta ordem inválida, dir sem ordem e status em desligados", () => {
+  assert.equal(normalizarFiltros({ ordem: "xyz", dir: "desc" }, qsms).ordem, undefined);
+  assert.equal(normalizarFiltros({ ordem: "xyz", dir: "desc" }, qsms).dir, undefined);
+  assert.equal(normalizarFiltros({ dir: "desc" }, qsms).dir, undefined);
+  assert.equal(normalizarFiltros({ ordem: "cargo", dir: "lixo" }, qsms).dir, "asc");
+  assert.equal(normalizarFiltros({ ordem: "status", situacao: "desligados" }, qsms).ordem, undefined);
+  assert.equal(normalizarFiltros({ ordem: "nome", situacao: "desligados" }, qsms).ordem, "nome");
+});
+
+caso("classificar: vai para a URL só quando há ordem, e volta igual", () => {
+  assert.equal(new URLSearchParams(filtrosParaBusca(filtros({}), "todas")).get("ordem"), null);
+  const original = filtros({ ordem: "matricula", dir: "desc" });
+  const url = Object.fromEntries(new URLSearchParams(filtrosParaBusca(original, "todas")));
+  assert.equal(url.ordem, "matricula");
+  assert.equal(url.dir, "desc");
+  assert.deepEqual(normalizarFiltros(url, qsms), original);
 });
 
 await Promise.all(pendentes);

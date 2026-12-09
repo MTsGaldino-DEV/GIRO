@@ -10,6 +10,7 @@ import {
   consultarColaboradores,
   filtrosParaBusca,
   limparBusca,
+  type ChaveOrdenacaoColaboradores,
   type DadosColaboradores,
   type EquipeColaboradores,
   type FiltrosColaboradores,
@@ -24,6 +25,7 @@ import { Vazio } from "@/components/aviso";
 import { AvatarColaborador } from "@/components/avatar-colaborador";
 import { BotaoNomeColaborador } from "@/components/perfil/botao-nome";
 import { IconeBusca } from "@/components/icones";
+import { CabecalhoOrdenavel } from "@/components/grade-itens";
 
 /** O que a lista precisa saber de quem olha, já resolvido no servidor. */
 export interface EscopoColaboradores {
@@ -150,9 +152,42 @@ export function ListaColaboradores({
 
   function mudarSituacao(situacao: SituacaoQuadro) {
     // Desligados não têm status nem requisito: os dois filtros saem junto.
-    setFiltros((f) => ({ ...f, situacao, status: undefined, requisito: undefined, pagina: 1 }));
+    // A ordem por status também sai: sem status, ela não significa nada.
+    setFiltros((f) => {
+      const semOrdem = f.ordem === "status" && situacao === "desligados";
+      return {
+        ...f,
+        situacao,
+        status: undefined,
+        requisito: undefined,
+        ordem: semOrdem ? undefined : f.ordem,
+        dir: semOrdem ? undefined : f.dir,
+        pagina: 1,
+      };
+    });
     setAviso(null);
   }
+
+  // Primeiro clique: crescente (A→Z, menor matrícula, pior status primeiro).
+  // Segundo: inverte. Terceiro: volta à ordem padrão (alfabética pelo nome).
+  function ordenarPor(chave: ChaveOrdenacaoColaboradores) {
+    setFiltros((f) => {
+      if (f.ordem !== chave) return { ...f, ordem: chave, dir: "asc", pagina: 1 };
+      if (f.dir !== "desc") return { ...f, dir: "desc", pagina: 1 };
+      return { ...f, ordem: undefined, dir: undefined, pagina: 1 };
+    });
+  }
+
+  const direcao = filtros.dir === "desc" ? "desc" : "asc";
+  const cabecalho = (chave: ChaveOrdenacaoColaboradores, rotulo: string, className?: string) => (
+    <CabecalhoOrdenavel
+      rotulo={rotulo}
+      className={className}
+      ativo={filtros.ordem === chave}
+      direcao={direcao}
+      aoClicar={() => ordenarPor(chave)}
+    />
+  );
 
   const irPara = (p: number) => setFiltros((f) => ({ ...f, pagina: p }));
 
@@ -253,15 +288,16 @@ export function ListaColaboradores({
           <div className="overflow-x-auto">
             <table className="tabela tabela--responsiva">
               <caption className="sr-only">
-                {desligados ? "Colaboradores desligados, em ordem alfabética" : "Colaboradores ativos, em ordem alfabética"}
+                {desligados ? "Colaboradores desligados" : "Colaboradores ativos"}
+                {filtros.ordem ? ", classificados pela coluna escolhida" : ", em ordem alfabética"}
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">Colaborador</th>
-                  <th scope="col" className="hidden md:table-cell">Matrícula</th>
-                  <th scope="col" className="hidden lg:table-cell">Cargo</th>
-                  <th scope="col" className="hidden lg:table-cell">Supervisor</th>
-                  <th scope="col">{desligados ? "Situação" : "Status"}</th>
+                  {cabecalho("nome", "Colaborador")}
+                  {cabecalho("matricula", "Matrícula", "hidden md:table-cell")}
+                  {cabecalho("cargo", "Cargo", "hidden lg:table-cell")}
+                  {cabecalho("supervisor", "Supervisor", "hidden lg:table-cell")}
+                  {desligados ? <th scope="col">Situação</th> : cabecalho("status", "Status")}
                   {comAcao && (
                     <th scope="col" className="text-right">
                       Ação

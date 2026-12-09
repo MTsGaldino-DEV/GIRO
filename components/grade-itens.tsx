@@ -541,19 +541,22 @@ function LinhaItem({
  * para quem vê. Coluna inativa mostra uma seta dupla apagada, para dizer que
  * dá para clicar sem precisar passar o mouse em cada uma.
  */
-function CabecalhoOrdenavel({
+export function CabecalhoOrdenavel({
   rotulo,
   ativo,
   direcao,
   aoClicar,
+  className,
 }: {
   rotulo: string;
   ativo: boolean;
   direcao: "asc" | "desc";
   aoClicar: () => void;
+  /** Para esconder a coluna em telas estreitas, como as células do corpo. */
+  className?: string;
 }) {
   return (
-    <th scope="col" aria-sort={ativo ? (direcao === "asc" ? "ascending" : "descending") : "none"}>
+    <th scope="col" className={className} aria-sort={ativo ? (direcao === "asc" ? "ascending" : "descending") : "none"}>
       <button type="button" className="cabecalho-ordenavel" onClick={aoClicar}>
         {rotulo}
         {ativo ? (

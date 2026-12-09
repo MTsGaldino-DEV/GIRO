@@ -20,6 +20,15 @@ export const POR_PAGINA_COLABORADORES = 25;
 export const SEM_SUPERVISOR = "sem-supervisor";
 
 export type SituacaoQuadro = "ativos" | "desligados";
+
+/** Colunas da tabela que o usuário pode classificar clicando no cabeçalho. */
+export const CHAVES_ORDENACAO_COLABORADORES = ["nome", "matricula", "cargo", "supervisor", "status"] as const;
+export type ChaveOrdenacaoColaboradores = (typeof CHAVES_ORDENACAO_COLABORADORES)[number];
+export type DirecaoOrdenacao = "asc" | "desc";
+
+export function ehChaveOrdenacaoColaboradores(valor: unknown): valor is ChaveOrdenacaoColaboradores {
+  return (CHAVES_ORDENACAO_COLABORADORES as readonly unknown[]).includes(valor);
+}
 export type EquipeColaboradores = "minha" | "todas";
 
 /** Valor cru de `searchParams`: o Next entrega lista quando o parâmetro se repete. */
@@ -52,6 +61,10 @@ export interface FiltrosColaboradores {
   supervisor: string | undefined;
   situacao: SituacaoQuadro;
   equipe: EquipeColaboradores;
+  /** Coluna classificada; vazio = alfabética pelo nome (a ordem padrão da lista). */
+  ordem: ChaveOrdenacaoColaboradores | undefined;
+  /** Só vale com `ordem`. */
+  dir: DirecaoOrdenacao | undefined;
   /** 1 em diante; o resultado ajusta o que passar do fim. */
   pagina: number;
 }
@@ -105,6 +118,14 @@ export function normalizarFiltros(params: ParametrosUrl, perfil: PerfilEscopo): 
       ? (statusPedido as StatusConformidade)
       : undefined;
 
+  const ordemPedida = textoDoParametro(params.ordem);
+  // Desligados não têm status: classificar por ele não significa nada.
+  const ordem =
+    ehChaveOrdenacaoColaboradores(ordemPedida) && !(ordemPedida === "status" && situacao === "desligados")
+      ? ordemPedida
+      : undefined;
+  const dir: DirecaoOrdenacao | undefined = ordem ? (textoDoParametro(params.dir) === "desc" ? "desc" : "asc") : undefined;
+
   const numero = Math.floor(Number(textoDoParametro(params.pagina)));
 
   return {
@@ -114,6 +135,8 @@ export function normalizarFiltros(params: ParametrosUrl, perfil: PerfilEscopo): 
     supervisor: textoDoParametro(params.supervisor) || undefined,
     situacao,
     equipe,
+    ordem,
+    dir,
     pagina: Number.isFinite(numero) && numero >= 1 ? numero : 1,
   };
 }
@@ -131,6 +154,10 @@ export function filtrosParaBusca(filtros: FiltrosColaboradores, equipeDoPadrao: 
   if (filtros.supervisor) busca.set("supervisor", filtros.supervisor);
   if (filtros.situacao !== "ativos") busca.set("situacao", filtros.situacao);
   if (filtros.equipe !== equipeDoPadrao) busca.set("equipe", filtros.equipe);
+  if (filtros.ordem) {
+    busca.set("ordem", filtros.ordem);
+    busca.set("dir", filtros.dir === "desc" ? "desc" : "asc");
+  }
   if (filtros.pagina > 1) busca.set("pagina", String(filtros.pagina));
   return busca.toString();
 }
@@ -276,9 +303,9 @@ function casaBusca(pessoa: PessoaLista, busca: string): boolean {
  * pessoa nele, e o filtro de status vale para esse estado; sem requisito, vale
  * o pior. Quem não tem o requisito (a AVP é opcional) fica fora.
  *
- * Ordem: alfabética pelo nome (pedido de Matheus em 18/11/2026: a lista é
- * para achar a pessoa; "quem pede ação" é pergunta do Radar). Matrícula
- * desempata homônimos.
+ * Ordem padrão: alfabética pelo nome (pedido de Matheus em 18/11/2026: a lista
+ * é para achar a pessoa; "quem pede ação" é pergunta do Radar). Matrícula
+ * desempata homônimos. Com `ordem`, a coluna escolhida manda (`comparadorPessoas`).
  */
 export function filtrarPessoas(
   pessoas: readonly PessoaLista[],
@@ -306,7 +333,61 @@ export function filtrarPessoas(
     resultado.push(linha);
   }
 
-  return resultado.sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR") || a.matricula - b.matricula);
+  return resultado.sort(comparadorPessoas(filtros.ordem, filtros.dir));
+}
+
+const porNome = (a: PessoaLista, b: PessoaLista) =>
+  a.nome.localeCompare(b.nome, "pt-BR") || a.matricula - b.matricula;
+
+/** Texto que pode faltar: sempre no fim da lista, seja qual for a direção. */
+function compararTextoOpcional(a: string | null, b: string | null, sinal: 1 | -1): number {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  return sinal * a.localeCompare(b, "pt-BR");
+}
+
+function compararNumero(a: number, b: number): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/**
+ * Comparador da coluna escolhida. Crescente = A→Z, menor matrícula, pior status
+ * primeiro (a ordem do semáforo; no mesmo status, menos dias primeiro, e sem
+ * data conta como o mais urgente, como em `maisUrgente`). Quem não tem o dado
+ * (cargo, supervisor, status) fica no fim nas duas direções. Empate cai na
+ * ordem por nome, que não inverte com a direção.
+ */
+function comparadorPessoas(
+  ordem: ChaveOrdenacaoColaboradores | undefined,
+  dir: DirecaoOrdenacao | undefined
+): (a: PessoaLista, b: PessoaLista) => number {
+  if (!ordem) return porNome;
+  const sinal = dir === "desc" ? -1 : 1;
+  return (a, b) => {
+    let r = 0;
+    switch (ordem) {
+      case "nome":
+        r = sinal * a.nome.localeCompare(b.nome, "pt-BR");
+        break;
+      case "matricula":
+        r = sinal * compararNumero(a.matricula, b.matricula);
+        break;
+      case "cargo":
+        r = compararTextoOpcional(a.cargo, b.cargo, sinal);
+        break;
+      case "supervisor":
+        r = compararTextoOpcional(a.supervisor_nome, b.supervisor_nome, sinal);
+        break;
+      case "status":
+        if (a.status === null || b.status === null) {
+          r = a.status === b.status ? 0 : a.status === null ? 1 : -1;
+        } else {
+          r = sinal * compararNumero(ORDEM_STATUS.indexOf(a.status), ORDEM_STATUS.indexOf(b.status));
+          if (r === 0) r = sinal * compararNumero(a.dias ?? -Infinity, b.dias ?? -Infinity);
+        }
+        break;
+    }
+    return r || porNome(a, b);
+  };
 }
 
 export function totalDePaginas(total: number): number {
