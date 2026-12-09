@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirOperador } from "@/lib/perfil";
-import { formatarData, hojeIso } from "@/lib/dominio";
+import { ETAPA_ROTULO, formatarData, hojeIso } from "@/lib/dominio";
 import { BUCKET_ASOS, enviarDocumentoAso } from "@/lib/storage";
 import { buscarDestinoQsms } from "@/lib/configuracoes";
 import { irmaoDoEnvio, ITENS_NO_ENVIO, type ItemEnvio } from "@/lib/acompanhamento";
@@ -1090,4 +1090,42 @@ export async function tratativaDevolvida(_anterior: Acao | null, formData: FormD
 
   revalidarPaineis(analise.data.item_id);
   return { ok: true, mensagem: "O QSMS pediu mais. O item voltou para “Inapto — em tratativa”." };
+}
+
+// ---------------------------------------------------------------------------
+
+const esquemaMover = z.object({
+  item_id: z.string().uuid(),
+  etapa: z.enum(
+    ["previsto", "data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica", "inapto_em_tratativa", "tratativa_com_qsms"],
+    { message: "Escolha para qual etapa mover." }
+  ),
+  data: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data.").optional(),
+  observacao: textoOpcional,
+});
+
+/** "Mover" do Radar: muda a etapa pulando passos, sem e-mail (migration 0032). */
+export async function moverEtapa(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirOperador();
+
+  const analise = esquemaMover.safeParse({
+    item_id: formData.get("item_id"),
+    etapa: formData.get("etapa"),
+    data: formData.get("data") || undefined,
+    observacao: formData.get("observacao") || undefined,
+  });
+  if (!analise.success) return { ok: false, erro: primeiroErro(analise.error) };
+
+  const { item_id, etapa, data, observacao } = analise.data;
+  const supabase = await criarClienteServidor();
+  const { error } = await supabase.rpc("fn_mover_etapa", {
+    p_item_id: item_id,
+    p_etapa: etapa,
+    p_data: data ?? null,
+    p_observacao: observacao || null,
+  });
+  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
+
+  revalidarPaineis(item_id);
+  return { ok: true, mensagem: `Item movido para “${ETAPA_ROTULO[etapa]}”.` };
 }

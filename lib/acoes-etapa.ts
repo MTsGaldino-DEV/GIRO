@@ -111,6 +111,26 @@ export function entradasDaFaixa(papel: string): EntradaFaixa[] {
   return operador ? FAIXA_PARA_AGIR.map((e) => ({ ...e })) : [];
 }
 
+/**
+ * Destinos do botão "Mover" (migration 0032): qualquer etapa do agendamento, para
+ * frente ou para trás. Finalizado exige o ASO e inapto é resultado de exame, por
+ * isso ficam nos botões próprios; quem está inapto só alterna na tratativa.
+ * A mesma regra é conferida em `fn_mover_etapa`.
+ */
+const MOVER_AGENDAMENTO: Etapa[] = ["previsto", "data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"];
+const MOVER_INAPTO: Etapa[] = ["inapto_em_tratativa", "tratativa_com_qsms"];
+
+export function destinosDeMover(etapa: Etapa): Etapa[] {
+  if (etapa === "concluido" || etapa === "cancelado") return [];
+  const grupo = MOVER_INAPTO.includes(etapa) ? MOVER_INAPTO : MOVER_AGENDAMENTO;
+  return grupo.filter((destino) => destino !== etapa);
+}
+
+/** Etapas de destino que pedem uma data: os botões seguintes dependem dela. */
+export function moverPedeData(destino: Etapa): boolean {
+  return destino !== "previsto" && MOVER_AGENDAMENTO.includes(destino);
+}
+
 function acao(id: IdAcao): AcaoLinha {
   return { id, rotulo: ROTULO[id] };
 }

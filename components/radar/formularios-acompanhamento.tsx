@@ -5,6 +5,7 @@ import {
   carregarEnvio,
   enviarDataQsms,
   enviarTratativaQsms,
+  moverEtapa,
   reenviarEmailQsms,
   registrarAndamento,
   registrarRespostaQsms,
@@ -17,9 +18,10 @@ import { EmailPronto } from "@/components/email-pronto";
 import { Concluido, type AoConcluir } from "@/components/formularios-item";
 import { criarClienteNavegador } from "@/lib/supabase/browser";
 import { ITENS_NO_ENVIO, type ItemEnvio } from "@/lib/acompanhamento";
-import { formatarData, hojeIso } from "@/lib/dominio";
+import { destinosDeMover, moverPedeData } from "@/lib/acoes-etapa";
+import { ETAPA_ROTULO, formatarData, hojeIso } from "@/lib/dominio";
 import { abrirEmail, type EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
-import type { Clinica, ItemAberto } from "@/lib/tipos";
+import type { Clinica, Etapa, ItemAberto } from "@/lib/tipos";
 
 /**
  * Formulários do acompanhamento com o QSMS (spec 2026-12-02-acompanhamento-sem-qsms,
@@ -724,6 +726,98 @@ export function FormularioTratativaDevolvida({ item, aoConcluir }: { item: ItemA
       <Contexto>O QSMS não aceitou a tratativa. O item volta para “Inapto — em tratativa”.</Contexto>
       <CampoTexto id={`${id}-texto`} rotulo="O que o QSMS pediu" opcional placeholder="Fica no histórico" />
       <Rodape rotulo="Registrar" ocupado="Registrando…" pendente={pendente} estado={estado} />
+    </form>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Mover a etapa à mão, pulando passos (pedido de Matheus, 08/12/2026)
+// ---------------------------------------------------------------------------
+
+const ROTULO_DA_DATA: Partial<Record<Etapa, string>> = {
+  data_proposta: "Data enviada ao QSMS",
+  confirmando_supervisor: "Data sugerida pelo QSMS",
+  agendado: "Data do exame",
+  enviado_clinica: "Dia em que o exame foi feito",
+};
+
+/** A data que o item já tem e que serve para o destino; senão, campo vazio. */
+function dataInicial(item: ItemAberto, destino: Etapa): string {
+  const hoje = hojeIso();
+  const conhecida = item.data_agendada ?? item.data_sugerida_qsms ?? item.data_liberacao_proposta ?? "";
+  if (destino === "agendado") return conhecida;
+  if (destino === "enviado_clinica") return conhecida && conhecida <= hoje ? conhecida : hoje;
+  return conhecida >= hoje ? conhecida : "";
+}
+
+export function FormularioMover({ item, aoConcluir }: { item: ItemAberto; aoConcluir?: AoConcluir }) {
+  const { estado, pendente, enviar, temPainel } = useFormularioAcao(moverEtapa, aoConcluir);
+  const [destino, setDestino] = useState<Etapa | null>(null);
+  const id = useId();
+  if (estado?.ok) return <Sucesso estado={estado} temPainel={temPainel} />;
+
+  const inapto = item.etapa === "inapto_em_tratativa" || item.etapa === "tratativa_com_qsms";
+
+  return (
+    <form onSubmit={enviar} className="grid gap-4" aria-busy={pendente}>
+      <input type="hidden" name="item_id" value={item.item_id} />
+
+      <Contexto>
+        Está em “{ETAPA_ROTULO[item.etapa]}”. Nenhum e-mail é enviado; a mudança fica no histórico.
+        {inapto && " Quem está inapto só alterna entre as etapas da tratativa."}
+      </Contexto>
+
+      <fieldset className="grid gap-2 m-0 p-0 border-0">
+        <legend className="label">Mover para</legend>
+        {destinosDeMover(item.etapa).map((etapa) => (
+          <label key={etapa} className="flex items-center gap-2.5 text-label cursor-pointer">
+            <input
+              type="radio"
+              name="etapa"
+              value={etapa}
+              required
+              checked={destino === etapa}
+              onChange={() => setDestino(etapa)}
+              className="size-4 shrink-0"
+            />
+            <span>{ETAPA_ROTULO[etapa]}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      {destino && moverPedeData(destino) && (
+        <div>
+          <label className="label" htmlFor={`${id}-data`}>{ROTULO_DA_DATA[destino]}</label>
+          <input
+            // Trocar de destino recomeça o campo com a data que vale para ele.
+            key={destino}
+            id={`${id}-data`}
+            name="data"
+            type="date"
+            className="field"
+            required
+            min={destino === "data_proposta" || destino === "confirmando_supervisor" ? hojeIso() : undefined}
+            max={destino === "enviado_clinica" ? hojeIso() : undefined}
+            defaultValue={dataInicial(item, destino)}
+          />
+        </div>
+      )}
+
+      <div>
+        <label className="label" htmlFor={`${id}-observacao`}>
+          Observação <span className="text-ink-faint">(opcional)</span>
+        </label>
+        <textarea
+          id={`${id}-observacao`}
+          name="observacao"
+          className="field"
+          rows={2}
+          maxLength={TEXTO_MAX}
+          placeholder="Fica no histórico"
+        />
+      </div>
+
+      <Rodape rotulo="Mover" ocupado="Movendo…" pendente={pendente} estado={estado} />
     </form>
   );
 }

@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
-import { exigirOperador } from "@/lib/perfil";
+import { exigirAdmin, exigirOperador } from "@/lib/perfil";
 import { hojeIso } from "@/lib/dominio";
 import { BUCKET_ASOS, enviarDocumentoAso } from "@/lib/storage";
 
@@ -136,6 +136,33 @@ export async function corrigirDataExame(_anterior: Acao | null, formData: FormDa
     };
   }
   return { ok: true, mensagem: "Data corrigida." };
+}
+
+/**
+ * Exclui um exame lançado errado (duplicado, de outra pessoa). Só o admin.
+ *
+ * A regra toda está em fn_excluir_exame (0031): apaga, recalcula o vencimento do
+ * item aberto, grava a trilha e diz se o arquivo ficou sem uso. O arquivo sai
+ * depois da linha: órfão no bucket é inofensivo, exame sem o ASO não é.
+ */
+export async function excluirExame(_anterior: Acao | null, formData: FormData): Promise<Acao> {
+  await exigirAdmin();
+
+  const id = z.string().uuid().safeParse(formData.get("id"));
+  if (!id.success) return { ok: false, erro: "Exame inválido." };
+
+  const supabase = await criarClienteServidor();
+  const { data: caminho, error } = await supabase.rpc("fn_excluir_exame", { p_evento_id: id.data });
+  if (error) return { ok: false, erro: error.message };
+
+  if (caminho) await supabase.storage.from(BUCKET_ASOS).remove([caminho as string]);
+  await supabase.rpc("fn_gerar_itens_pendentes");
+
+  revalidatePath("/qsms/colaborador", "layout");
+  revalidatePath("/colaboradores");
+  revalidatePath("/radar");
+  revalidatePath("/dashboard");
+  return { ok: true, mensagem: "Exame excluído." };
 }
 
 const esquemaRetroativo = z.object({

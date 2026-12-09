@@ -9,6 +9,7 @@ import { LinksDocumento } from "@/components/links-documento";
 import { formatarData, RESULTADO_ROTULO, ETAPA_ROTULO, ehExameLancavel } from "@/lib/dominio";
 import { AcoesItem } from "@/components/acoes-item";
 import { DataExameEditavel } from "@/components/perfil/data-exame-editavel";
+import { ExcluirExame } from "@/components/perfil/excluir-exame";
 import { LancarExameAnterior } from "@/components/perfil/lancar-exame-anterior";
 import type { Clinica } from "@/lib/tipos";
 
@@ -132,12 +133,21 @@ export default async function AbaAso({ params }: { params: Promise<{ id: string 
                     </td>
                     <td className="text-label">{evento.clinica ?? "—"}</td>
                     <td>
-                      <LinksDocumento
-                        url={links.get(evento.id)}
-                        requisito={evento.requisito}
-                        dataDocumento={evento.data_documento}
-                        caminho={evento.documento_url}
-                      />
+                      <div className="flex items-center gap-3 whitespace-nowrap">
+                        <LinksDocumento
+                          url={links.get(evento.id)}
+                          requisito={evento.requisito}
+                          dataDocumento={evento.data_documento}
+                          caminho={evento.documento_url}
+                        />
+                        {perfil.papel === "admin" && (
+                          <ExcluirExame
+                            eventoId={evento.id}
+                            requisito={evento.requisito}
+                            dataDocumento={evento.data_documento}
+                          />
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}

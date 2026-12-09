@@ -1,14 +1,14 @@
 "use client";
 
-import { useActionState, useEffect } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { useFormStatus } from "react-dom";
 
 type Acao = { ok: true; mensagem: string } | { ok: false; erro: string };
 
-function Botao({ rotulo, nome }: { rotulo: string; nome: string }) {
+function Botao({ rotulo, nome, classe }: { rotulo: string; nome: string; classe: string }) {
   const { pending } = useFormStatus();
   return (
-    <button type="submit" className="btn btn--secondary btn--sm whitespace-nowrap" disabled={pending} aria-busy={pending}>
+    <button type="submit" className={classe} disabled={pending} aria-busy={pending}>
       {pending ? "Excluindo…" : rotulo}
       <span className="sr-only"> {nome}</span>
     </button>
@@ -25,6 +25,7 @@ export function BotaoExcluir({
   nome,
   confirmacao,
   rotulo = "Excluir",
+  classe = "btn btn--secondary btn--sm whitespace-nowrap",
   aoConcluir,
 }: {
   acao: (anterior: Acao | null, formData: FormData) => Promise<Acao>;
@@ -32,13 +33,21 @@ export function BotaoExcluir({
   nome: string;
   confirmacao: string;
   rotulo?: string;
+  /** Aparência do botão (ex.: texto, ao lado de outros links). */
+  classe?: string;
   /** Chamado uma vez quando a ação devolve ok (ex.: fechar a janela do perfil). */
-  aoConcluir?: () => void;
+  aoConcluir?: (mensagem: string) => void;
 }) {
   const [estado, executar] = useActionState<Acao | null, FormData>(acao, null);
 
+  // `aoConcluir` pode chegar como função nova a cada render do pai: sem guardar o
+  // resultado já tratado, o efeito chamaria de novo.
+  const tratado = useRef<Acao | null>(null);
+
   useEffect(() => {
-    if (estado?.ok) aoConcluir?.();
+    if (!estado?.ok || estado === tratado.current) return;
+    tratado.current = estado;
+    aoConcluir?.(estado.mensagem);
   }, [estado, aoConcluir]);
 
   return (
@@ -50,7 +59,7 @@ export function BotaoExcluir({
       className="inline-flex flex-col items-end gap-1"
     >
       <input type="hidden" name="id" value={id} />
-      <Botao rotulo={rotulo} nome={nome} />
+      <Botao rotulo={rotulo} nome={nome} classe={classe} />
       {estado && !estado.ok && (
         <span role="alert" className="text-caption text-ink-muted max-w-[34ch] text-right whitespace-normal">
           {estado.erro}

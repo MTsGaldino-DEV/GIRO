@@ -2247,6 +2247,23 @@ button.filtro-suspenso[aria-pressed="true"] { border-color: var(--color-brand); 
 .etiqueta--contorno { border-color: var(--color-line-strong); color: var(--color-ink-muted); }
 .etiqueta--solida  { background: var(--color-brand); color: #FFFFFF; }
 
+/* Requisito na fila do Radar: cantos retos, para não se confundir com o selo
+   de status (pílula). */
+.selo-requisito {
+  display: inline-block;
+  min-width: 3.75rem;
+  padding: 0.25rem 0.625rem;
+  border: 2px solid var(--color-brand);
+  border-radius: 6px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.2;
+  text-align: center;
+}
+.selo-requisito--aso { background: var(--color-brand); color: #FFFFFF; }
+.selo-requisito--avp { background: var(--color-brand-wash); color: var(--color-brand-hover); }
+
 /* --------------------------------------------------------------------------
    Menu suspenso (Radix)
 

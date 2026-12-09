@@ -412,6 +412,28 @@ function janelaDePaginas(atual: number, ultima: number): number[] {
   return paginas;
 }
 
+/** Sigla e complemento de cada exame; requisito fora do mapa aparece pelo nome. */
+const SELO_DO_REQUISITO: Record<string, { sigla: string; nome: string; classe: string }> = {
+  "ASO Periódico": { sigla: "ASO", nome: "Periódico", classe: "selo-requisito--aso" },
+  "Avaliação Psicossocial (AVP)": { sigla: "AVP", nome: "Psicossocial", classe: "selo-requisito--avp" },
+};
+
+/**
+ * Qual exame a pessoa precisa fazer, em destaque (pedido de Matheus, 08/12/2026).
+ * ASO cheio, AVP contornado: distinguem-se de relance, só com petróleo — as cores
+ * do semáforo continuam sendo do status.
+ */
+function SeloRequisito({ requisito }: { requisito: string }) {
+  const selo = SELO_DO_REQUISITO[requisito];
+  if (!selo) return <span className="selo-requisito selo-requisito--avp">{requisito}</span>;
+  return (
+    <>
+      <span className={`selo-requisito ${selo.classe}`}>{selo.sigla}</span>
+      <span className="block mt-0.5 text-caption text-ink-muted">{selo.nome}</span>
+    </>
+  );
+}
+
 /**
  * Uma linha da lista.
  *
@@ -462,7 +484,9 @@ function LinhaItem({
           {janela && <Info>{janela}</Info>}
         </div>
       </td>
-      <td className="text-label" data-rotulo="Requisito">{item.requisito}</td>
+      <td data-rotulo="Requisito">
+        <SeloRequisito requisito={item.requisito} />
+      </td>
       <td className="text-label" data-rotulo="Supervisor">
         {item.supervisor_nome ?? <span className="text-ink-faint">Sem supervisor</span>}
       </td>

@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
-import { acoesDaEtapa, type AcaoLinha, type IdAcao } from "@/lib/acoes-etapa";
+import { acoesDaEtapa, destinosDeMover, type AcaoLinha, type IdAcao } from "@/lib/acoes-etapa";
 import { ehVezDe } from "@/lib/dominio";
 import { usePerfilColaborador } from "@/components/perfil/contexto";
 import { IconeFechar, IconeReticencias } from "@/components/icones";
@@ -33,6 +33,7 @@ import {
   FormularioAndamento,
   FormularioEnviarData,
   FormularioEnviarTratativa,
+  FormularioMover,
   FormularioReenviarEmail,
   FormularioRespostaQsms,
   FormularioRespostaSupervisor,
@@ -43,11 +44,11 @@ import { FormularioComparecimento } from "@/components/formulario-comparecimento
 import type { ItemAberto } from "@/lib/tipos";
 
 /** Ações que abrem janela. Perfil e histórico abrem o painel do colaborador. */
-type AcaoComJanela = Exclude<IdAcao, "perfil" | "historico">;
+type AcaoComJanela = Exclude<IdAcao, "perfil" | "historico"> | "mover";
 
 /**
- * Botão principal da etapa e menu "⋮" com o resto, numa célula da linha do
- * Radar (spec 2026-11-13-telas-e-fluxo, seção 7; mapa em lib/acoes-etapa.ts).
+ * Botão principal da etapa, "Mover" (pula etapas, sem e-mail) e menu "⋮" com o
+ * resto, numa célula da linha do Radar (spec 2026-11-13-telas-e-fluxo, seção 7; mapa em lib/acoes-etapa.ts).
  *
  * Cada ação abre o formulário que já existe na ficha do item, numa janela
  * sobre a lista: a pessoa não perde a posição na fila. Ao dar certo, a janela
@@ -65,10 +66,11 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
 
   // A janela abre sem `DialogTrigger`, e o Radix devolve o foco ao trigger
   // dele ao fechar — sem um, o foco caía no <body> e quem usa teclado perdia a
-  // linha. Volta para quem abriu: o botão principal ou o "⋮".
+  // linha. Volta para quem abriu: o botão principal, o "Mover" ou o "⋮".
   const botaoPrincipal = useRef<HTMLButtonElement>(null);
   const botaoMenu = useRef<HTMLButtonElement>(null);
-  const abertaPeloMenu = useRef(false);
+  const botaoMover = useRef<HTMLButtonElement>(null);
+  const quemAbriu = useRef(botaoPrincipal);
 
   const doMenu = secundarias.filter((a) => a.id !== "cancelar");
   const cancelar = secundarias.find((a) => a.id === "cancelar");
@@ -105,7 +107,7 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
     if (acao.id === "perfil") abrirPerfil(item.colaborador_id);
     else if (acao.id === "historico") abrirPerfil(item.colaborador_id, "historico");
     else {
-      abertaPeloMenu.current = peloMenu;
+      quemAbriu.current = peloMenu ? botaoMenu : botaoPrincipal;
       setAberta(acao.id);
     }
   }
@@ -117,10 +119,11 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
     setTimeout(() => setCopiado(false), 1500);
   }
 
-  const rotuloAberta = aberta ? [principal, ...secundarias].find((a) => a?.id === aberta)?.rotulo : "";
+  const rotuloAberta =
+    aberta === "mover" ? "Mover etapa" : [principal, ...secundarias].find((a) => a?.id === aberta)?.rotulo;
 
   return (
-    <div className="flex items-center justify-end gap-1.5">
+    <div className="flex items-center justify-end gap-1.5 flex-wrap md:flex-nowrap">
       {principal && (
         <button
           ref={botaoPrincipal}
@@ -131,6 +134,21 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
           aria-label={`${principal.rotulo} — ${item.nome}`}
         >
           {principal.rotulo}
+        </button>
+      )}
+
+      {destinosDeMover(item.etapa).length > 0 && (
+        <button
+          ref={botaoMover}
+          type="button"
+          className="btn btn--secondary btn--sm whitespace-nowrap"
+          onClick={() => {
+            quemAbriu.current = botaoMover;
+            setAberta("mover");
+          }}
+          aria-label={`Mover etapa — ${item.nome}`}
+        >
+          Mover
         </button>
       )}
 
@@ -174,7 +192,7 @@ export function AcoesLinha({ item, aoConcluir }: { item: ItemAberto; aoConcluir:
             lado="centro"
             onCloseAutoFocus={(evento) => {
               evento.preventDefault();
-              (abertaPeloMenu.current ? botaoMenu : botaoPrincipal).current?.focus();
+              quemAbriu.current.current?.focus();
             }}
           >
             <DialogHeader>
@@ -217,6 +235,9 @@ function ConteudoAcao({
   aoConcluir: AoConcluir;
 }) {
   switch (acao) {
+    case "mover":
+      return <FormularioMover item={item} aoConcluir={aoConcluir} />;
+
     case "enviar_data_qsms":
       return <FormularioEnviarData item={item} aoConcluir={aoConcluir} />;
 

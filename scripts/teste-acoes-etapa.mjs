@@ -1,7 +1,7 @@
 // Testa o mapa etapa -> botões da linha do Radar (lógica pura, sem banco).
 // Rodar: npm run teste:acoes
 import assert from "node:assert/strict";
-import { acoesDaEtapa } from "../lib/acoes-etapa.ts";
+import { acoesDaEtapa, destinosDeMover, moverPedeData } from "../lib/acoes-etapa.ts";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -119,6 +119,27 @@ caso("etapa desconhecida não quebra: sem principal, só consulta", () => {
   const { principal, secundarias } = acoesDaEtapa("etapa_que_nao_existe");
   assert.equal(principal, null);
   assert.deepEqual(secundarias.map((a) => a.id), ["perfil", "historico"]);
+});
+
+caso("mover: pula para qualquer etapa do agendamento", () => {
+  assert.deepEqual(destinosDeMover("previsto"), ["data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"]);
+  assert.deepEqual(destinosDeMover("agendado"), ["previsto", "data_proposta", "confirmando_supervisor", "enviado_clinica"]);
+  assert.equal(destinosDeMover("aguardando_documento").length, 5);
+});
+
+caso("mover: inapto só alterna na tratativa; encerrado não move", () => {
+  assert.deepEqual(destinosDeMover("inapto_em_tratativa"), ["tratativa_com_qsms"]);
+  assert.deepEqual(destinosDeMover("tratativa_com_qsms"), ["inapto_em_tratativa"]);
+  assert.deepEqual(destinosDeMover("concluido"), []);
+  assert.deepEqual(destinosDeMover("cancelado"), []);
+});
+
+caso("mover: quais destinos pedem data", () => {
+  assert.equal(moverPedeData("previsto"), false);
+  assert.equal(moverPedeData("tratativa_com_qsms"), false);
+  for (const e of ["data_proposta", "confirmando_supervisor", "agendado", "enviado_clinica"]) {
+    assert.equal(moverPedeData(e), true, e);
+  }
 });
 
 console.log(falhas === 0 ? "\nTodos os casos passaram." : `\n${falhas} caso(s) falharam.`);

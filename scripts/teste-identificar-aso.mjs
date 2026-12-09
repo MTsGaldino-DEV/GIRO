@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { acaoParaRepetido, anosNoNome, classificarExame, compararComRadar, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
 import { ajustarAno, decidirSugestao, interpretarResposta, perguntaDe } from "./lib/aso-data-modelo.mjs";
+import { respostaDaCli } from "./lib/aso-data-claude.mjs";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -231,6 +232,18 @@ caso("radar: sugestão diferente diverge e vai com a data lida", () => {
 });
 caso("radar: sem sugestão confiável fica sem leitura, sem propor a leitura crua", () => {
   assert.deepEqual(compararComRadar({ radar: "2026-03-12", sugerida: null, tambemVale: ["2021-03-12", null] }), { situacao: "sem_leitura", data: null });
+});
+
+caso("claude: pega o texto do resultado final da CLI", () => {
+  const saida = [
+    { type: "system", subtype: "init" },
+    { type: "result", subtype: "success", is_error: false, result: JSON.stringify({ data: "05/03/2026" }) },
+  ].map((e) => JSON.stringify(e)).join("\n");
+  assert.equal(interpretarResposta(respostaDaCli(saida), "2026-12-08"), "2026-03-05");
+});
+caso("claude: erro ou saída sem resultado não vira 'sem leitura'", () => {
+  assert.throws(() => respostaDaCli('{"type":"result","subtype":"success","is_error":true,"result":"limite de uso atingido"}'), /limite de uso/);
+  assert.throws(() => respostaDaCli(""), /não devolveu resposta/);
 });
 
 if (falhas) {

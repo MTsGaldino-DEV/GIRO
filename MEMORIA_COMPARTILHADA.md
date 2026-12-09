@@ -1447,3 +1447,61 @@ Substitui o "A decidir" e o "Nada implementado" acima. Spec e plano em `docs/sup
 - 07/12, com ok de Matheus: 0030 aplicada (`teste:conferencia-radar` 13/0, `teste:avp` 18/0, `teste:acompanhamento` 128/0, consulta da tela ok), commit/push para a `main` e `radar:conferir` real iniciado. Amostra de 4 ASOs: 4 batem, ~2,5 min cada.
 - Pendente: Matheus tratar a fila e ver a tela publicada. Depois da 0030 não reaplicar a 0029 sozinha.
 - Observado em 07/12: o e-mail do QSMS em Configurações é de teste.
+
+## Conferência do Radar retomada — 08/12/2026 (Claude)
+
+- `radar:conferir` tinha parado em 07/12 (~17:00) com 187 de ~390 exames. Retomada em janela própria do PowerShell (minimizada), fora da sessão do Claude: 203 pendentes, 1º ASO "bate". Se parar, rodar de novo continua de onde parou.
+- Aba Tratamento cruzada (só leitura) com a fila e a pasta local baixada em 07/12: nenhum documento novo resolve os 3 ASOs vencidos, as 2 AVPs vencidas nem os 2 sem ASO (esses sem pasta). Sem supervisor (4) e fora da NEO (3) não foram consultados na NEO.
+
+## Conferência do Radar lenta: Haiku em avaliação — 08/12/2026 (Claude)
+
+**Ao retomar, ler isto.** Complementa a seção acima. Matheus pediu a conferência por engano no chat do Warefly; o assunto é do GIRO.
+
+- Situação em 08/12 às 07:46: 190 exames no `data/conferencia-radar.csv` (eram 187 antes de retomar; 203 pendentes na largada). Rodando na janela "GIRO - conferencia das datas".
+- Problema: Matheus achou 6 a 8 h tempo demais. Ritmo medido: ~1 min 45 s por ASO; o qwen2.5vl:3b roda 100% em CPU.
+- Ideia dele: usar o Haiku do plano Pro, mesmo gastando tokens. Viável por `claude -p --model haiku` (CLI instalada); 30 a 40 min é estimativa não medida, e o acerto em data manuscrita é desconhecido.
+- Impedimento a decidir: ASO é dado de saúde e a regra do GIRO até aqui é leitura 100% local. **Matheus ainda não autorizou enviar nada para fora; não enviar documento sem o ok explícito dele.**
+- Opções apresentadas: (a) deixar a rodada local terminar, recomendada; (b) Haiku só com o recorte de baixo da página (data, assinatura, carimbo); (c) Haiku com a página inteira (nome, CPF, resultado).
+- Se ele aprovar o Haiku: antes, desligar o uso de dados para treino na privacidade do Claude; testar em 20 exames já conferidos por pessoa (há 89); **parar a rodada local antes** de gravar, porque duas rodadas juntas podem duplicar linha na fila (`enfileirar` cai na chave `radar:<evento>`).
+- Retomar a rodada local: `npm run radar:conferir` (precisa do Ollama ligado).
+
+## Onde o leitor local gasta o tempo — 08/12/2026 (Claude)
+
+- Medido no `server.log` do Ollama, sem mexer na rodada: ~130 s por ASO, dos quais ~125 s são processar a imagem (1.882 tokens) e ~3 s a resposta. CPU i5-1135G7.
+- O Ollama já reduz a página a ~1,5 MP; então recortar só ajuda se o recorte também for enviado menor, na mesma escala.
+- Hipótese não testada: mandar só a parte de baixo da página (local), com a página inteira de reserva quando não bater com o Radar. Ganho estimado 25 a 40%; sem a reserva ~50%, mas exige validar nos mesmos exames de `validar-modelo-aso.mjs`. Testar exige parar a rodada.
+- 07:53: 193 linhas no CSV, rodada ativa, previsão de término por volta das 15 h. Nada alterado no código; aguardando Matheus.
+
+## Excluir exame — 08/12/2026 (Claude)
+
+- Pedido de Matheus: botão ao lado de Abrir/Baixar em "Exames realizados" (janela do perfil e tela cheia). Escolha do Claude: apaga o exame inteiro (linha e arquivo), **só admin**.
+- Feito: `supabase/migrations/0031_excluir_exame.sql` (`fn_excluir_exame`), ação `excluirExame`, `components/perfil/excluir-exame.tsx`, `BotaoExcluir` ganhou `classe`.
+- Arquivo só é apagado quando nenhum outro exame ou pendência da conferência o usa; linha da conferência vira `ignorado`.
+- Verificado: `typecheck` ok; `teste:excluir-exame` 15/0 (transação desfeita). Não conferido no navegador.
+- **Pendente:** aplicar com `npm run db:push -- --only 0031` (pedir autorização), commit e push.
+- Já existia: na aba Documentos, a remoção fica em Editar → Remover documento.
+
+## Conferência do Radar concluída pelo Claude (Haiku/Sonnet) — 08/12/2026 (Claude)
+
+Substitui o "ainda não autorizou enviar nada para fora" acima.
+
+- Matheus autorizou ler a data com Haiku e Sonnet (nada acima) e confirmou que o uso de dados para treino está desligado. Vale para a conferência de datas; `aso:sincronizar` segue 100% local.
+- Novo `npm run radar:conferir-claude` (`scripts/lib/aso-data-claude.mjs`): envia só os 60% de baixo da página, sem gravar a sessão; Sonnet só quando o Haiku não confirma a data do Radar. Quem está na aba Tratamento vai primeiro; Ctrl+C agora apaga os documentos baixados.
+- Medido nos 30 ASOs da validação: 26 certos, 4 errados (leitor local: 17, 12, 1 sem).
+- Rodada completa: 177 ASOs em ~14 min, 169 batem, 4 divergem, 4 sem leitura, 0 falhas. Fila com 8 pendentes do Radar para conferir na tela.
+- Aba Tratamento: nos 5 vencidos com pasta, o documento mais novo é o mesmo do Radar (pasta baixada em 07/12). Os 2 sem ASO não têm pasta.
+- `teste:identificar-aso` passou. Não commitado. As mudanças de "excluir exame" no diretório são de outro trabalho e não foram tocadas.
+- Pendente: ok para apagar `%TEMP%/giro-radar-k5Anoh` e `giro-radar-lqIRGz` (cópias de exames de rodadas interrompidas).
+
+## Selo de requisito no Radar — 08/12/2026 (Claude)
+
+- Pedido de Matheus: mais destaque ao tipo de requisito. Coluna Requisito do Radar virou selo (`SeloRequisito` em `components/grade-itens.tsx`, `.selo-requisito` em `app/globals.css`): ASO petróleo cheio, AVP contornado; sem cores do semáforo.
+- Verificado: `typecheck` ok e prévia isolada do selo. Não conferido na tela real. Sem commit.
+
+## Botão "Mover" no Radar — 08/12/2026 (Claude)
+
+- Pedido de Matheus: botão em cada linha para mover a etapa livremente, pulando passos, sem e-mail.
+- Feito: `supabase/migrations/0032_mover_etapa.sql` (`fn_mover_etapa`; o gatilho aceita o pulo só por essa função, `fn_transicao_valida` não mudou), ação `moverEtapa`, `FormularioMover`, botão em `components/radar/botao-acao-linha.tsx`, `destinosDeMover` em `lib/acoes-etapa.ts`.
+- Escolhas do Claude, a confirmar: Finalizado, Cancelado e Inapto ficam fora do Mover (botões próprios); quem está inapto só alterna entre as duas etapas da tratativa; todo operador pode mover.
+- Verificado: `typecheck`; `teste:mover-etapa` 25/0 (transação desfeita); `teste:acoes`, `teste:abas`, `teste:radar-linha`, `teste:acompanhamento-ui`. Não visto no navegador.
+- **Pendente:** aplicar com `npm run db:push -- --only 0032` (pedir autorização) **antes** de publicar o app; commit e push.

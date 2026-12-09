@@ -10,6 +10,7 @@ import { formatarData, RESULTADO_ROTULO, ETAPA_ROTULO, ehExameLancavel } from "@
 import { carregarExames, type EventoColaborador } from "@/lib/consulta-colaborador";
 import type { Clinica, ItemAberto } from "@/lib/tipos";
 import { DataExameEditavel } from "./data-exame-editavel";
+import { ExcluirExame } from "./excluir-exame";
 import { usePerfilColaborador } from "./contexto";
 import { LancarExameAnterior, type RequisitoLancavel } from "./lancar-exame-anterior";
 
@@ -161,12 +162,22 @@ export function AbaAso({
                     </td>
                     <td className="text-label">{evento.clinica ?? "—"}</td>
                     <td>
-                      <LinksDocumento
-                        url={links[evento.id]}
-                        requisito={evento.requisito}
-                        dataDocumento={evento.data_documento}
-                        caminho={evento.documento_url}
-                      />
+                      <div className="flex items-center gap-3 whitespace-nowrap">
+                        <LinksDocumento
+                          url={links[evento.id]}
+                          requisito={evento.requisito}
+                          dataDocumento={evento.data_documento}
+                          caminho={evento.documento_url}
+                        />
+                        {papel === "admin" && (
+                          <ExcluirExame
+                            eventoId={evento.id}
+                            requisito={evento.requisito}
+                            dataDocumento={evento.data_documento}
+                            aoExcluir={aoCorrigir}
+                          />
+                        )}
+                      </div>
                     </td>
                   </tr>
                 ))}
