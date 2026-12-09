@@ -127,18 +127,26 @@ async function main() {
       [id])).rows;
 
     // ---- itens nas etapas que vão sair, criados ANTES da 0034 ----------------
+    // Com a 0034 já no banco o check barra a criação de itens nas etapas antigas: a
+    // conversão só é provada enquanto a migration ainda é carregada na transação.
+    const jaAplicada = (await client.query(SONDA_0034)).rows[0].aplicada;
     const cConf = await colab();
-    const iConf = await item(cConf, aso, "confirmando_supervisor", { proposta: d.d3, sugerida: d.d5 });
     const cExame = await colab();
-    const iExame = await item(cExame, aso, "enviado_clinica", { agendada: d.ontem, clinica: "Clínica Teste", compareceu: true });
-    const antesConf = (await historico(iConf)).length;
-    const antesExame = (await historico(iExame)).length;
+    let iConf, iExame, antesConf, antesExame;
+    if (!jaAplicada) {
+      iConf = await item(cConf, aso, "confirmando_supervisor", { proposta: d.d3, sugerida: d.d5 });
+      iExame = await item(cExame, aso, "enviado_clinica", { agendada: d.ontem, clinica: "Clínica Teste", compareceu: true });
+      antesConf = (await historico(iConf)).length;
+      antesExame = (await historico(iExame)).length;
+    }
 
     carregou = await aplicarSePendente(client, "0034_reduz_etapas.sql", SONDA_0034);
     console.log(carregou ? "0034 carregada dentro da transação (será desfeita).\n" : "0034 já está aplicada.\n");
 
     console.log("Conversão dos itens abertos");
-    {
+    if (jaAplicada) {
+      console.log("  (0034 já aplicada no banco: conversão provada na carga da migration, não repetida aqui)");
+    } else {
       const c = await ler(iConf);
       confere(c.etapa === "previsto" && c.sugerida === d.d5,
         "converte confirmando_supervisor em previsto e mantém data_sugerida_qsms", JSON.stringify(c));
