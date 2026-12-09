@@ -20,7 +20,6 @@ const PRINCIPAL = {
   data_solicitada: ["enviar_data_qsms", "Enviar data ao QSMS"],
   data_proposta: ["registrar_resposta_qsms", "Registrar resposta do QSMS"],
   agendado: ["registrar_resultado", "Registrar resultado"],
-  aguardando_documento: ["concluir_documento", "Anexar ASO e concluir"],
   inapto_em_tratativa: ["enviar_tratativa_qsms", "Enviar ao QSMS"],
   tratativa_com_qsms: ["registrar_resultado", "Registrar resultado"],
   concluido: null,
@@ -34,7 +33,6 @@ const SECUNDARIAS = {
   data_solicitada: ["perfil", "historico", "cancelar"],
   data_proposta: ["reenviar_email_qsms", "perfil", "historico", "cancelar"],
   agendado: ["registrar_falta", "perfil", "historico", "cancelar"],
-  aguardando_documento: ["perfil", "historico", "cancelar"],
   inapto_em_tratativa: ["registrar_andamento", "registrar_resultado", "encerrar_inapto", "perfil", "historico"],
   tratativa_com_qsms: ["tratativa_devolvida", "registrar_andamento", "perfil", "historico", "cancelar"],
   concluido: ["perfil", "historico"],
@@ -120,6 +118,7 @@ caso("etapa desconhecida não quebra: sem principal, só consulta", () => {
 caso("mover: pula para qualquer etapa do agendamento", () => {
   assert.deepEqual(destinosDeMover("previsto"), ["data_proposta", "agendado"]);
   assert.deepEqual(destinosDeMover("agendado"), ["previsto", "data_proposta"]);
+  // etapa que o banco não conhece mais (aposentada na 0035) cai no grupo do agendamento
   assert.equal(destinosDeMover("aguardando_documento").length, 3);
 });
 

@@ -136,99 +136,6 @@ export async function agendarItem(_anterior: Acao | null, formData: FormData): P
 
 // ---------------------------------------------------------------------------
 
-const esquemaConcluir = z.object({
-  item_id: z.string().uuid(),
-  data_documento: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Informe a data do documento.")
-    .refine((d) => d <= hojeIso(), "A data do documento não pode estar no futuro."),
-  data_realizado: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
-  resultado: z.enum(["apto", "inapto", "apto_com_restricao"]),
-  medico: z.string().trim().optional(),
-  observacoes: z.string().trim().optional(),
-});
-
-/**
- * "Anexar ASO e concluir" (itens em `aguardando_documento`).
- *
- * Apto e apto com restrição fecham o ciclo, então exigem o arquivo do ASO:
- * sem isso, um item concluído mostraria a pessoa "Em dia" por 12 meses sem
- * documento nenhum (spec 2026-11-13-telas-e-fluxo, seção 2: "nenhuma
- * conformidade falsa"). Desde a migration 0021, fn_concluir_item também
- * recusa apto sem documento; a checagem aqui é a primeira barreira, com
- * mensagem amigável. Só inapto pode seguir sem arquivo: não fecha o ciclo.
- *
- * O caminho do documento é sempre o do upload feito aqui; um `documento_url`
- * vindo do formulário é ignorado, senão qualquer arquivo do bucket poderia ser
- * "anexado" a qualquer item.
- */
-export async function concluirItem(_anterior: Acao | null, formData: FormData): Promise<Acao> {
-  await exigirOperador();
-
-  const analise = esquemaConcluir.safeParse({
-    item_id: formData.get("item_id"),
-    data_documento: formData.get("data_documento"),
-    data_realizado: formData.get("data_realizado") || "",
-    resultado: formData.get("resultado"),
-    medico: formData.get("medico") || undefined,
-    observacoes: formData.get("observacoes") || undefined,
-  });
-
-  if (!analise.success) {
-    return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
-  }
-
-  const enviado = formData.get("documento");
-  const arquivo = enviado instanceof File && enviado.size > 0 ? enviado : null;
-  if (!arquivo && analise.data.resultado !== "inapto") {
-    return { ok: false, erro: "Anexe o ASO (PDF, JPG ou PNG) para concluir com resultado apto." };
-  }
-
-  const supabase = await criarClienteServidor();
-
-  // Upload antes de concluir: se o arquivo falhar, o item não muda de etapa.
-  // O contrário deixaria um ASO concluído sem documento e sem como voltar atrás.
-  let caminhoDocumento: string | null = null;
-
-  if (arquivo) {
-    const { data: item } = await supabase
-      .from("itens_pendencia")
-      .select("colaborador_id")
-      .eq("id", analise.data.item_id)
-      .maybeSingle();
-
-    if (!item) return { ok: false, erro: "Item não encontrado." };
-
-    const envio = await enviarDocumentoAso(supabase, item.colaborador_id, arquivo);
-    if (!envio.ok) return { ok: false, erro: envio.erro };
-    caminhoDocumento = envio.caminho;
-  }
-
-  const { error } = await supabase.rpc("fn_concluir_item", {
-    p_item_id: analise.data.item_id,
-    p_data_documento: analise.data.data_documento,
-    p_resultado: analise.data.resultado,
-    p_data_realizado: analise.data.data_realizado || null,
-    p_medico: analise.data.medico ?? null,
-    p_documento_url: caminhoDocumento,
-    p_observacoes: analise.data.observacoes ?? null,
-  });
-
-  if (error) return { ok: false, erro: mensagemDeErro(error.message) };
-
-  revalidarPaineis(analise.data.item_id);
-
-  return {
-    ok: true,
-    mensagem:
-      analise.data.resultado === "inapto"
-        ? "Resultado registrado. O processo entrou em tratativa de inapto e fica travado até resolução explícita — o colaborador permanece bloqueado."
-        : "Resultado registrado. O próximo ciclo foi aberto a partir da data de realização do exame.",
-  };
-}
-
-// ---------------------------------------------------------------------------
-
 const esquemaCemig = z.object({
   item_id: z.string().uuid(),
   data: z
@@ -576,8 +483,8 @@ export async function registrarResultado(_anterior: Acao | null, formData: FormD
     };
   }
 
-  // Upload antes de registrar, pela mesma razão de `concluirItem`: se o
-  // arquivo falhar, o item não muda de etapa.
+  // Upload antes de registrar: se o arquivo falhar, o item não muda de etapa
+  // (o contrário deixaria um ASO concluído sem documento).
   let caminhoDocumento: string | null = null;
   if (arquivo) {
     const envio = await enviarDocumentoAso(supabase, item.colaborador_id, arquivo);

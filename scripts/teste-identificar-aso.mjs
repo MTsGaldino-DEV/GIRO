@@ -3,7 +3,7 @@
 // Os textos são inventados; nenhum dado real.
 // Rodar: npm run teste:identificar-aso
 import assert from "node:assert/strict";
-import { acaoParaRepetido, anosNoNome, classificarExame, compararComRadar, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, ehNomeDeRetorno, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
+import { acaoParaRepetido, anosNoNome, classificarExame, compararComRadar, datasRepetidas, datasRotuladas, decidirData, ehCandidatoAso, extrairDatas, posteriorAoUltimo, sugerirDataAvp, unirPorConteudo } from "./lib/aso-data.mjs";
 import { ajustarAno, decidirSugestao, interpretarResposta, perguntaDe } from "./lib/aso-data-modelo.mjs";
 import { respostaDaCli } from "./lib/aso-data-claude.mjs";
 
@@ -23,16 +23,6 @@ const cand = (p) => ehCandidatoAso(p).candidato;
 caso("filtro: nomes de ASO passam", () => {
   for (const p of ["ASOS/ASO 2026.pdf", "ASOS/ASO RT - FULANO.pdf", "ASO/aso-2025.PDF", "Fulano ASO.jpg", "ASO_2026.png", "GESET/ATESTADO DE SAÚDE OCUPACIONAL 2026.pdf", "asos/ASOS 2024.jpeg"]) {
     assert.equal(cand(p), true, p);
-  }
-});
-caso("retorno ao trabalho: o nome indica RT ou retorno (vai para conferência, não entra sozinho)", () => {
-  for (const p of ["ASOS/ASO RT - FULANO.pdf", "ASOS/ASO RT 2025.pdf", "ASOS/AV PSIC RT 2025.pdf", "ASOS/aso_rt.pdf", "ASOS/ASO Retorno ao Trabalho 2026.pdf", "ASOS/ASO-RETORNO.PDF", "RT 2026/RT.pdf"]) {
-    assert.equal(ehNomeDeRetorno(p), true, p);
-  }
-});
-caso("retorno ao trabalho: nomes comuns não são tomados por retorno", () => {
-  for (const p of ["ASOS/ASO 2026.pdf", "ASOS/ASO PERIODICO.pdf", "ASOS/AV PSIC 2025.pdf", "ASOS/ASO ADMISSIONAL.pdf", "ASOS/ASO CARTA 2025.pdf", "RT 2025/ASO 2026.pdf", "ASOS/ASO ARTUR.pdf"]) {
-    assert.equal(ehNomeDeRetorno(p), false, p);
   }
 });
 caso("filtro: avaliação psicológica, atestado e documentação inicial ficam fora", () => {

@@ -16,7 +16,6 @@ export type IdAcao =
   | "registrar_resposta_qsms"
   | "reenviar_email_qsms"
   | "registrar_resultado"
-  | "concluir_documento"
   | "registrar_andamento"
   | "enviar_tratativa_qsms"
   | "tratativa_devolvida"
@@ -35,7 +34,6 @@ const ROTULO: Record<IdAcao, string> = {
   registrar_resposta_qsms: "Registrar resposta do QSMS",
   reenviar_email_qsms: "Reenviar e-mail ao QSMS",
   registrar_resultado: "Registrar resultado",
-  concluir_documento: "Anexar ASO e concluir",
   registrar_andamento: "Registrar andamento",
   enviar_tratativa_qsms: "Enviar ao QSMS",
   tratativa_devolvida: "QSMS pediu mais",
@@ -54,8 +52,6 @@ const PRINCIPAL: Record<Etapa, IdAcao | null> = {
   // "Enviar à clínica" saiu da tela em 18/11/2026 (Matheus): o resultado é
   // registrado direto do agendado e o servidor grava o envio junto.
   agendado: "registrar_resultado",
-  // Itens antigos: a etapa saiu do fluxo normal em 13/11 (spec 8 e 12b, item 4).
-  aguardando_documento: "concluir_documento",
   inapto_em_tratativa: "enviar_tratativa_qsms",
   tratativa_com_qsms: "registrar_resultado",
   concluido: null,
@@ -75,7 +71,6 @@ const SECUNDARIAS: Record<Etapa, IdAcao[]> = {
   data_solicitada: [...CONSULTA, "cancelar"],
   data_proposta: ["reenviar_email_qsms", ...CONSULTA, "cancelar"],
   agendado: ["registrar_falta", ...CONSULTA, "cancelar"],
-  aguardando_documento: [...CONSULTA, "cancelar"],
   inapto_em_tratativa: ["registrar_andamento", "registrar_resultado", "encerrar_inapto", ...CONSULTA],
   tratativa_com_qsms: ["tratativa_devolvida", "registrar_andamento", ...CONSULTA, "cancelar"],
   concluido: [...CONSULTA],

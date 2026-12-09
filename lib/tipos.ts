@@ -13,7 +13,6 @@ export type Etapa =
   | "data_solicitada"
   | "data_proposta"
   | "agendado"
-  | "aguardando_documento"
   | "concluido"
   | "inapto_em_tratativa"
   | "tratativa_com_qsms"
@@ -23,7 +22,7 @@ export type Etapa =
  * Etapas aposentadas em 09/12/2026 (migration 0034). Nenhum item aberto fica nelas,
  * mas linhas antigas do histórico ainda as citam e precisam de rótulo.
  */
-export type EtapaAposentada = "confirmando_supervisor" | "enviado_clinica";
+export type EtapaAposentada = "confirmando_supervisor" | "enviado_clinica" | "aguardando_documento";
 
 /** Os cinco desfechos possíveis do exame (plano, seção 6.3). */
 export type Desfecho =

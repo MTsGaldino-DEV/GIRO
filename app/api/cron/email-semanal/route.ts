@@ -308,7 +308,7 @@ async function enviarDigestInterno({
   for (const item of todos) {
     if (item.status === "vencido" || item.status === "sem_registro") irregulares.push(item);
     else if (item.sla_estourado || item.etapa === "inapto_em_tratativa") parados.push(item);
-    else if (item.limite_marcacao_estourado && item.etapa !== "aguardando_documento") {
+    else if (item.limite_marcacao_estourado) {
       foraDoPrazoDeMarcar.push(item);
     }
   }

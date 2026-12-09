@@ -51,8 +51,8 @@ import { criarClienteAdmin } from "./lib/supabase.mjs";
 import { lerOcr } from "./lib/ocr-windows.mjs";
 import { dataCriacaoPdf, decidirSugestao, lerDataComModelo, verificarOllama, MODELO_PADRAO } from "./lib/aso-data-modelo.mjs";
 import {
-  acaoParaRepetido, anosNoNome, classificarExame, decidirData, ehNomeDeRetorno, extensaoDe, normalizarNome, posteriorAoUltimo,
-  sugerirDataAvp, unirPorConteudo,
+  acaoParaRepetido, anosNoNome, classificarExame, decidirData, extensaoDe, normalizarNome, posteriorAoUltimo, sugerirDataAvp,
+  unirPorConteudo,
 } from "./lib/aso-data.mjs";
 
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -190,9 +190,8 @@ async function main() {
         : []
     );
     const { rows: ultimos } = await db.query(
-      // Retorno ao trabalho não é o exame do ciclo (0033): não conta como "último ASO".
       `select e.colaborador_id, max(e.data_documento)::text as d
-         from eventos_requisito e where e.tipo_requisito_id = $1 and e.tipo_exame <> 'retorno' group by 1`,
+         from eventos_requisito e where e.tipo_requisito_id = $1 group by 1`,
       [tipo[0].id]
     );
     const ultimoAso = new Map(ultimos.map((r) => [r.colaborador_id, r.d]));
@@ -206,7 +205,7 @@ async function main() {
     const { rows: datas } = await db.query(
       `select e.colaborador_id, t.nome, max(coalesce(e.data_realizado, e.data_documento))::text as d
          from eventos_requisito e join tipos_requisito t on t.id = e.tipo_requisito_id
-        where t.nome in ($1, $2) and e.tipo_exame <> 'retorno' group by 1, 2`,
+        where t.nome in ($1, $2) group by 1, 2`,
       [ASO, AVP]
     );
     const ultimoPorTipo = new Map(datas.map((r) => [`${r.colaborador_id}:${r.nome === ASO ? "aso" : "avp"}`, r.d]));
@@ -293,21 +292,12 @@ async function main() {
           // Na AVP a data é impressa e o OCR acerta (validar-avp.mjs, 07/12: 50 certas e
           // 2 erradas em 60). Mesmo assim é só sugestão: a pessoa confirma.
           const sugerida = sugerirDataAvp({ texto: lido.texto, nome: i.nome, hoje });
-          Object.assign(i, {
-            situacao: "pendente",
-            motivo: ehNomeDeRetorno(i.nome) ? "retorno_ao_trabalho" : sugerida ? "data_sugerida_ocr" : "data_nao_lida",
-            sugerida,
-            enviar: true,
-          });
+          Object.assign(i, { situacao: "pendente", motivo: sugerida ? "data_sugerida_ocr" : "data_nao_lida", sugerida, enviar: true });
           continue;
         }
         const dec = decidirData({ texto: lido.texto, nome: i.nome, hoje });
         i.dec = { aceita: dec.aceita, data: dec.data, motivoOcr: dec.motivo }; // o texto lido não é guardado
-        if (ehNomeDeRetorno(i.nome)) {
-          // Retorno ao trabalho não substitui o periódico (0033): nunca entra sozinho como periódico.
-          // Vai para a conferência, onde a pessoa confirma o tipo de exame e a data no documento.
-          Object.assign(i, { situacao: "pendente", motivo: "retorno_ao_trabalho", sugerida: dec.aceita ? dec.data : dec.sugerida, enviar: true });
-        } else if (dec.aceita) i.data = dec.data;
+        if (dec.aceita) i.data = dec.data;
         else Object.assign(i, { situacao: "pendente", motivo: dec.sugerida ? "datas_divergentes" : "data_nao_lida", sugerida: dec.sugerida, enviar: true });
       }
 

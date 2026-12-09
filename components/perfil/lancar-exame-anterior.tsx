@@ -1,10 +1,10 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useId, useRef, useState } from "react";
+import { startTransition, useActionState, useEffect, useId, useRef } from "react";
 import { registrarAsoRetroativo, type Acao } from "@/app/(app)/qsms/colaborador/[id]/aso/acoes";
 import { MensagemErro } from "@/components/aviso";
 import { Info } from "@/components/info";
-import { hojeIso, MOTIVOS_EXAME, type MotivoExame } from "@/lib/dominio";
+import { hojeIso } from "@/lib/dominio";
 
 export interface RequisitoLancavel {
   id: string;
@@ -43,20 +43,15 @@ export function LancarExameAnterior({
   const [estado, acao, pendente] = useActionState<Acao | null, FormData>(registrarAsoRetroativo, null);
   const formulario = useRef<HTMLFormElement>(null);
   const ultimoTratado = useRef<Acao | null>(null);
-  // O formulário limpa no sucesso, mas o aviso de "retorno" e a mensagem final dependem do tipo.
-  const [motivo, setMotivo] = useState<MotivoExame>("periodico");
-  const [motivoLancado, setMotivoLancado] = useState<MotivoExame>("periodico");
 
   useEffect(() => {
     if (!estado || estado === ultimoTratado.current) return;
     ultimoTratado.current = estado;
     if (estado.ok) {
-      setMotivoLancado(motivo);
       formulario.current?.reset();
-      setMotivo("periodico");
       aoRegistrar?.();
     }
-  }, [estado, aoRegistrar, motivo]);
+  }, [estado, aoRegistrar]);
 
   if (requisitos.length === 0) return null;
 
@@ -105,24 +100,6 @@ export function LancarExameAnterior({
             {requisitos.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.nome}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label className="label" htmlFor={`${id}-tipo-exame`}>Tipo de exame</label>
-          <select
-            id={`${id}-tipo-exame`}
-            name="tipo_exame"
-            className="field"
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value as MotivoExame)}
-            aria-describedby={motivo === "retorno" ? `${id}-aviso-retorno` : undefined}
-          >
-            {MOTIVOS_EXAME.map((m) => (
-              <option key={m.valor} value={m.valor}>
-                {m.rotulo}
               </option>
             ))}
           </select>
@@ -180,18 +157,10 @@ export function LancarExameAnterior({
         </button>
       </form>
 
-      {motivo === "retorno" && (
-        <p id={`${id}-aviso-retorno`} className="text-caption text-ink-muted mt-2 mb-0">
-          Retorno ao trabalho não substitui o periódico: o vencimento da pessoa não muda e
-          ela continua precisando do exame periódico.
-        </p>
-      )}
-
       <div role="status" aria-live="polite">
         {estado?.ok && (
           <p className="text-label mt-3 mb-0">
-            {estado.mensagem}
-            {motivoLancado !== "retorno" && " O vencimento foi recalculado a partir desta data."}
+            {estado.mensagem} O vencimento foi recalculado a partir desta data.
           </p>
         )}
       </div>

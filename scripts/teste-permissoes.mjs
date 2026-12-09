@@ -63,7 +63,6 @@ const FUNCOES_FLUXO = [
   "fn_agendar",
   "fn_informar_dados",
   "fn_registrar_desfecho",
-  "fn_concluir_item",
   "fn_encerrar_inapto",
   "fn_cancelar_item",
   "fn_devolver_ao_supervisor",
@@ -935,23 +934,6 @@ async function main() {
     await sessao(
       c.uidA,
       async () => {
-        const falha = await tentar(
-          `select fn_concluir_item($1, public.hoje() - 1, 'apto', null, null, 'teste-permissoes-999102/aso.pdf', null)`,
-          [c.itemB]
-        );
-        const e = await etapa(c.itemB);
-        if (!falha && e === "concluido") {
-          ok("fn_concluir_item continua concluindo item em aguardando_documento para supervisor");
-        } else {
-          erro("fn_concluir_item continua concluindo item em aguardando_documento para supervisor", falha ?? `etapa ${e}`);
-        }
-      },
-      montarEtapa("aguardando_documento")
-    );
-
-    await sessao(
-      c.uidA,
-      async () => {
         const r = await registrar();
         const { rows } = await client.query(
           `select registrado_por from eventos_requisito where id = $1`,
@@ -1219,8 +1201,9 @@ async function main() {
     // -----------------------------------------------------------------------
     console.log("\nDocumento obrigatório em toda conclusão apta (0021)");
     // -----------------------------------------------------------------------
-    // Revisão final, I-1: fn_concluir_item concluía apto sem documento, e o
-    // par fn_registrar_desfecho('fez_apto') + fn_concluir_item fazia o mesmo.
+    // Revisão final, I-1: o par fn_registrar_desfecho('fez_apto') + fn_concluir_item
+    // concluía apto sem documento. fn_concluir_item saiu na 0035; resta provar que
+    // fn_registrar_desfecho recusa fez_apto.
 
     /** Chama uma RPC num savepoint; devolve { falha, codigo, linhas }. */
     const rpc = async (sql, params) => {
@@ -1235,44 +1218,6 @@ async function main() {
       }
     };
     const recusadaPorRegra = (r) => recusada(r) && r.codigo === "23514";
-
-    await sessao(
-      c.uidA,
-      async () => {
-        const semDoc = await rpc(
-          `select fn_concluir_item($1, public.hoje() - 1, 'apto', null, null, null, null)`, [c.itemB]
-        );
-        const docVazio = await rpc(
-          `select fn_concluir_item($1, public.hoje() - 1, 'apto', null, null, '  ', null)`, [c.itemB]
-        );
-        const restricao = await rpc(
-          `select fn_concluir_item($1, public.hoje() - 1, 'apto_com_restricao', null, null, null, null)`, [c.itemB]
-        );
-        const e = await etapa(c.itemB);
-        const n = await eventosDoA();
-        if (recusadaPorRegra(semDoc) && recusadaPorRegra(docVazio) && recusadaPorRegra(restricao)
-            && e === "aguardando_documento" && n === 0) {
-          ok("fn_concluir_item apto / apto_com_restricao sem documento falha e o item não muda");
-        } else {
-          erro("fn_concluir_item apto / apto_com_restricao sem documento falha e o item não muda",
-            JSON.stringify({ semDoc: semDoc.falha, docVazio: docVazio.falha, restricao: restricao.falha, etapa: e, eventos: n }));
-        }
-      },
-      montarEtapa("aguardando_documento")
-    );
-
-    await sessao(
-      c.uidA,
-      async () => {
-        const r = await rpc(
-          `select fn_concluir_item($1, public.hoje() - 1, 'inapto', null, null, null, 'teste') as id`, [c.itemB]
-        );
-        const e = await etapa(c.itemB);
-        if (!r.falha && e === "inapto_em_tratativa") ok("fn_concluir_item inapto continua sem exigir documento");
-        else erro("fn_concluir_item inapto continua sem exigir documento", r.falha ?? `etapa ${e}`);
-      },
-      montarEtapa("aguardando_documento")
-    );
 
     await sessao(
       c.uidA,

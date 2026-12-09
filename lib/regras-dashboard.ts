@@ -56,7 +56,6 @@ export const ETAPAS_ABERTAS: readonly Etapa[] = [
   "previsto",
   "data_proposta",
   "agendado",
-  "aguardando_documento",
   "inapto_em_tratativa",
   "tratativa_com_qsms",
 ];

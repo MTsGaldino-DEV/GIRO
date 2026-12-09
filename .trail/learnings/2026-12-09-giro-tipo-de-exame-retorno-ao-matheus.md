@@ -18,6 +18,7 @@ touches:
 ---
 
 ## Decided
+- SUBSTITUÍDO na tarde de 09/12/2026: Matheus decidiu que o ASO (e a AVP) de retorno ao trabalho que contempla os requisitos VALE como periódico. A migration 0036 desfaz a exceção e scripts/restaurar-retorno-ao-trabalho.mjs devolve os 8 casos. O que segue abaixo é o histórico da regra antiga.
 - Coluna eventos_requisito.tipo_exame (periodico padrão | admissional | retorno). Só retorno fica fora do vencimento: vw_status_colaborador, vw_pendencias_geset, fn_conclusoes_por_mes e o dashboard o ignoram. Vale para ASO e AVP.
 - fn_registrar_aso_retroativo, fn_confirmar_aso_conferencia e fn_lancar_exame_conferido ganharam p_tipo_exame no fim, com padrão; a assinatura antiga é derrubada (drop) e o EXECUTE concedido de novo. Retorno grava o evento e não conclui nem reposiciona o item aberto, e não entra no "último apto".
 - fn_definir_tipo_exame troca o tipo depois (operador, audita, realinha item aberto). UI: lápis na tabela "Exames realizados" e select na conferência e no "Lançar exame anterior".

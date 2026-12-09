@@ -2,9 +2,8 @@
 // Rodar: npm run teste:conferencia-aso
 import assert from "node:assert/strict";
 import {
-  ehResultadoAso, ehTipoExame, mensagemConferida, mensagemRegistrado, podeMarcarAvp, requisitoDoTipo, rotuloMotivo, sugerirMotivoPeloNome, validarDataConferencia,
+  ehResultadoAso, ehTipoExame, mensagemConferida, mensagemRegistrado, podeMarcarAvp, requisitoDoTipo, rotuloMotivo, validarDataConferencia,
 } from "../lib/conferencia-aso.ts";
-import { ehMotivoExame, MOTIVOS_EXAME, MOTIVO_EXAME_ROTULO } from "../lib/dominio.ts";
 
 let falhas = 0;
 function caso(nome, fn) {
@@ -68,29 +67,6 @@ caso("linhas do Radar têm motivo em português", () => {
 caso("mensagem depois de conferir a data do Radar", () => {
   assert.equal(mensagemConferida("2026-03-12", "2026-03-12"), "Data do Radar confirmada.");
   assert.equal(mensagemConferida("2026-03-12", "2025-03-12"), "Data do Radar corrigida.");
-});
-
-caso("tipo de exame: periódico, admissional e retorno, com rótulo", () => {
-  assert.deepEqual(MOTIVOS_EXAME.map((m) => m.valor), ["periodico", "admissional", "retorno"]);
-  for (const m of MOTIVOS_EXAME) assert.equal(MOTIVO_EXAME_ROTULO[m.valor], m.rotulo);
-  assert.equal(ehMotivoExame("retorno"), true);
-  assert.equal(ehMotivoExame("demissional"), false);
-  assert.equal(ehMotivoExame(undefined), false);
-});
-caso("tipo de exame: o nome do arquivo só sugere (RT/retorno), o padrão é periódico", () => {
-  assert.equal(sugerirMotivoPeloNome("ASO RT 2025.pdf"), "retorno");
-  assert.equal(sugerirMotivoPeloNome("aso_retorno_ao_trabalho.pdf"), "retorno");
-  assert.equal(sugerirMotivoPeloNome("ASO 2026.pdf"), "periodico");
-  assert.equal(sugerirMotivoPeloNome("ASO ARTUR.pdf"), "periodico");
-});
-caso("mensagem de retorno avisa que o vencimento do periódico não mudou", () => {
-  assert.match(mensagemRegistrado("aso", false, "retorno"), /ASO registrado\. Retorno ao trabalho: o vencimento do periódico não mudou\./);
-  assert.match(mensagemRegistrado("avp", false, "retorno"), /Avaliação psicológica registrada\. Retorno/);
-  assert.equal(mensagemRegistrado("aso", false), "ASO registrado.");
-  assert.equal(mensagemRegistrado("aso", true, "periodico"), "ASO e avaliação psicológica registrados.");
-});
-caso("motivo retorno_ao_trabalho tem texto em português", () => {
-  assert.match(rotuloMotivo("retorno_ao_trabalho"), /retorno ao trabalho/i);
 });
 
 if (falhas > 0) {

@@ -41,12 +41,12 @@ const COLABORADORES = [
   { matricula: 90002, nome: "Juliana Aparecida Ferreira", cargo: "Instalador Serviços Comerc I", cpf: "22222222222", estagio: "concluido", offset: 50 },
   { matricula: 90003, nome: "Renato Costa Almeida", cargo: "Instalador Reparador Rede III", cpf: "33333333333", estagio: "agendado", offset: 25 },
   { matricula: 90004, nome: "Patrícia Souza Lima", cargo: "Instalador Reparador Rede II", cpf: "44444444444", estagio: "data_proposta", offset: 10 },
-  { matricula: 90005, nome: "Fábio Henrique Barros", cargo: "Instalador Reparador Rede IV", cpf: "55555555555", estagio: "aguardando_documento", offset: -5 },
+  { matricula: 90005, nome: "Fábio Henrique Barros", cargo: "Instalador Reparador Rede IV", cpf: "55555555555", estagio: "exame_feito", offset: -5 },
   { matricula: 90006, nome: "Marcelo Vinícius Teixeira", cargo: "Instalador Serviços Comerc II", cpf: "66666666666", estagio: "sem_registro" },
   { matricula: 90007, nome: "Ana Beatriz Nogueira", cargo: "Assistente Administrativo III", cpf: "77777777777", estagio: "sem_registro" },
   { matricula: 90008, nome: "Diego Martins Rocha", cargo: "Supervisor Comercial I", cpf: "88888888888", estagio: "concluido", offset: 120 },
   { matricula: 90009, nome: "Bruna Castro Pereira", cargo: "Instalador Reparador Rede V", cpf: "99999999999", estagio: "agendado", offset: 20 },
-  { matricula: 90010, nome: "Thiago Nunes Cardoso", cargo: "Instalador Reparador Rede I", cpf: "12121212121", estagio: "aguardando_documento", offset: -40 },
+  { matricula: 90010, nome: "Thiago Nunes Cardoso", cargo: "Instalador Reparador Rede I", cpf: "12121212121", estagio: "exame_feito", offset: -40 },
   { matricula: 90011, nome: "Camila Rezende Pinto", cargo: "Instalador Serviços Comerc III", cpf: "23232323232", estagio: "concluido", offset: 65 },
   { matricula: 90012, nome: "Rodrigo Almeida Vasconcelos", cargo: "Instalador Reparador Rede III", cpf: "34343434343", estagio: "agendado", offset: 14 },
   { matricula: 90013, nome: "Fernanda Lopes Guimarães", cargo: "Assistente Administrativo V", cpf: "45454545454", estagio: "sem_registro" },
@@ -251,17 +251,17 @@ async function criarHistoricoDoColaborador(colaboradorId, tipoRequisitoId, c) {
     return;
   }
 
-  if (c.estagio === "aguardando_documento") {
+  if (c.estagio === "exame_feito") {
+    // Exame já feito, falta registrar o resultado com o ASO: desde a 0035 o
+    // item fica em `agendado` (a etapa "Aguardando documento" saiu do fluxo).
     await inserirItem(colaboradorId, tipoRequisitoId, {
-      etapa: "aguardando_documento",
+      etapa: "agendado",
       data_vencimento: vencimento,
       clinica: "Clínica Modelo",
       endereco: "Rua Fictícia, 100 — Gov. Valadares",
       medico: "Dr. João Teste",
       data_agendada: iso(addDays(hoje, c.offset - 3)),
       hora_agendada: "09:00",
-      compareceu: true,
-      desfecho: "fez_apto",
       dados_informados_em: new Date(hoje.getTime() - 3 * 86400000).toISOString(),
     });
   }

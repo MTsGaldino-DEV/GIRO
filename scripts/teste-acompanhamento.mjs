@@ -249,13 +249,14 @@ async function main() {
     const ANTIGAS = [
       ["previsto", "data_proposta"], ["data_proposta", "agendado"], ["agendado", "previsto"],
       ["data_proposta", "previsto"], ["agendado", "concluido"],
-      ["agendado", "inapto_em_tratativa"], ["aguardando_documento", "concluido"],
+      ["agendado", "inapto_em_tratativa"],
       ["inapto_em_tratativa", "cancelado"], ["previsto", "cancelado"],
     ];
     const INVALIDAS = [
       ["concluido", "previsto"], ["cancelado", "previsto"], ["concluido", "agendado"],
       ["tratativa_com_qsms", "agendado"],
-      // etapas aposentadas na 0034
+      // etapas aposentadas na 0034 e na 0035
+      ["agendado", "aguardando_documento"], ["aguardando_documento", "concluido"],
       ["data_proposta", "confirmando_supervisor"], ["agendado", "enviado_clinica"],
       ["confirmando_supervisor", "previsto"], ["enviado_clinica", "concluido"],
     ];

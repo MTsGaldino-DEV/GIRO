@@ -155,11 +155,12 @@ async function main() {
         "converte enviado_clinica em agendado e preserva data_agendada, clínica e compareceu", JSON.stringify(e));
       const hc = await historico(iConf);
       const he = await historico(iExame);
-      confere(hc.length === antesConf + 1 && hc.at(-1).etapa_de === "confirmando_supervisor"
-        && hc.at(-1).etapa_para === "previsto" && /aposentada/i.test(hc.at(-1).observacao ?? "")
-        && he.length === antesExame + 1 && he.at(-1).etapa_de === "enviado_clinica"
-        && he.at(-1).etapa_para === "agendado" && /aposentada/i.test(he.at(-1).observacao ?? ""),
-        "a conversão grava histórico com observação", JSON.stringify([hc.at(-1), he.at(-1)]));
+      // `criado_em` é igual dentro da transação: procura a linha em vez de pegar a última.
+      const lc = hc.find((x) => x.etapa_de === "confirmando_supervisor" && x.etapa_para === "previsto");
+      const le = he.find((x) => x.etapa_de === "enviado_clinica" && x.etapa_para === "agendado");
+      confere(hc.length === antesConf + 1 && !!lc && /aposentada/i.test(lc.observacao ?? "")
+        && he.length === antesExame + 1 && !!le && /aposentada/i.test(le.observacao ?? ""),
+        "a conversão grava histórico com observação", JSON.stringify([hc, he]));
     }
 
     console.log("\nO banco fecha as etapas aposentadas");

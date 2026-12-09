@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirAdmin, exigirOperador } from "@/lib/perfil";
-import { ehMotivoExame, hojeIso, MOTIVO_EXAME_ROTULO, type MotivoExame } from "@/lib/dominio";
+import { hojeIso } from "@/lib/dominio";
 import { BUCKET_ASOS, enviarDocumentoAso } from "@/lib/storage";
 
 export type Acao = { ok: true; mensagem: string } | { ok: false; erro: string };
@@ -176,8 +176,6 @@ const esquemaRetroativo = z.object({
     .refine((d) => d >= "2000-01-01", "Data anterior a 2000 — confira o ano."),
   estimado: z.boolean().optional(),
   observacoes: z.string().trim().max(500, "A observação passa de 500 caracteres.").optional(),
-  // Retorno ao trabalho não reinicia o ciclo do periódico (0033).
-  tipo_exame: z.string().refine(ehMotivoExame, "Escolha se o exame é periódico, admissional ou de retorno ao trabalho."),
 });
 
 /**
@@ -234,7 +232,6 @@ export async function registrarAsoRetroativo(
     data_documento: formData.get("data_documento"),
     estimado: formData.get("estimado") === "on",
     observacoes: String(formData.get("observacoes") ?? ""),
-    tipo_exame: formData.get("tipo_exame") ?? "periodico",
   });
 
   if (!analise.success) {
@@ -258,7 +255,6 @@ export async function registrarAsoRetroativo(
     p_documento_url: envio.caminho,
     p_estimado: analise.data.estimado ?? false,
     p_observacoes: analise.data.observacoes || null,
-    p_tipo_exame: analise.data.tipo_exame,
   });
 
   if (error) {
@@ -270,54 +266,5 @@ export async function registrarAsoRetroativo(
   revalidatePath("/colaboradores");
   revalidatePath("/radar");
 
-  return {
-    ok: true,
-    mensagem:
-      analise.data.tipo_exame === "retorno"
-        ? "Retorno ao trabalho registrado com o ASO anexado. O vencimento do periódico não mudou."
-        : "Registrado com o ASO anexado.",
-  };
-}
-
-const esquemaTipoExame = z.object({
-  evento_id: z.string().uuid("Exame inválido."),
-  tipo_exame: z.string().refine(ehMotivoExame, "Tipo de exame inválido."),
-});
-
-/**
- * Troca o tipo de um exame já registrado (periódico, admissional, retorno ao
- * trabalho). Serve para o que a importação marcou pelo nome do arquivo e para um
- * lançamento no tipo errado. Retorno ao trabalho sai do ciclo: o vencimento passa
- * a vir do último exame que não é de retorno. Qualquer operador pode; a regra, o
- * realinhamento do item aberto e a trilha estão em fn_definir_tipo_exame (0033).
- */
-export async function definirTipoExame(_anterior: Acao | null, formData: FormData): Promise<Acao> {
-  await exigirOperador();
-
-  const analise = esquemaTipoExame.safeParse({
-    evento_id: formData.get("evento_id"),
-    tipo_exame: formData.get("tipo_exame"),
-  });
-  if (!analise.success) {
-    return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
-  }
-  const { evento_id } = analise.data;
-  const tipoExame = analise.data.tipo_exame as MotivoExame;
-
-  const supabase = await criarClienteServidor();
-  const { error } = await supabase.rpc("fn_definir_tipo_exame", { p_evento_id: evento_id, p_tipo: tipoExame });
-  if (error) return { ok: false, erro: error.message };
-
-  // Se o vencimento mudou para dentro da janela, o item abre agora em vez de esperar o cron.
-  try {
-    await supabase.rpc("fn_gerar_itens_pendentes");
-  } catch {
-    // O cron da madrugada recupera.
-  }
-
-  revalidatePath("/qsms/colaborador", "layout");
-  revalidatePath("/colaboradores");
-  revalidatePath("/radar");
-  revalidatePath("/dashboard");
-  return { ok: true, mensagem: `Tipo do exame: ${MOTIVO_EXAME_ROTULO[tipoExame].toLowerCase()}. O vencimento foi recalculado.` };
+  return { ok: true, mensagem: "Registrado com o ASO anexado." };
 }

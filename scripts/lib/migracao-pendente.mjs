@@ -34,13 +34,19 @@ const SONDA_0032 = `select to_regprocedure('public.fn_mover_etapa(uuid,text,date
 const SONDA_0034 = `select (to_regprocedure('public.fn_enviar_data_qsms(uuid[],date,text)') is not null
   and to_regprocedure('public.fn_supervisor_aceitou(uuid[],text)') is null) as aplicada`;
 
+const SONDA_0035 = `select to_regprocedure('public.fn_concluir_item(uuid,date,text,date,text,text,text)') is null as aplicada`;
+
 /**
- * Carrega, se pendentes e nesta ordem, a 0028, a 0032 e a 0034 (redução de etapas).
- * Os testes de banco que dependem do fluxo novo chamam esta função logo no início.
+ * Carrega, se pendentes e nesta ordem, a 0028, a 0032, a 0034 e a 0035 (redução de
+ * etapas). Os testes de banco que dependem do fluxo novo chamam esta função logo no
+ * início. `ate0035: false` para parar antes da 0035, quando o teste precisa criar
+ * itens em `aguardando_documento` antes de carregá-la.
  * @param {import("pg").Client} client cliente com transação aberta
+ * @param {{ ate0035?: boolean }} [opcoes]
  */
-export async function aplicarReducaoEtapas(client) {
+export async function aplicarReducaoEtapas(client, { ate0035 = true } = {}) {
   await aplicarSePendente(client, "0028_acompanhamento.sql", SONDA_0028);
   await aplicarSePendente(client, "0032_mover_etapa.sql", SONDA_0032);
   await aplicarSePendente(client, "0034_reduz_etapas.sql", SONDA_0034);
+  if (ate0035) await aplicarSePendente(client, "0035_sem_aguardando_documento.sql", SONDA_0035);
 }

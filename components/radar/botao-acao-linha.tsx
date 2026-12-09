@@ -22,7 +22,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FormularioConcluir } from "@/components/formulario-concluir";
 import {
   FormularioCancelar,
   FormularioEncerrarInapto,
@@ -248,14 +247,6 @@ function ConteudoAcao({
 
     case "registrar_resultado":
       return <FormularioResultado item={item} aoConcluir={aoConcluir} />;
-
-    case "concluir_documento":
-      return (
-        <>
-          <Contexto>Item antigo, que esperava o documento. Anexe o ASO para concluir.</Contexto>
-          <FormularioConcluir item={item} aoConcluir={aoConcluir} />
-        </>
-      );
 
     case "registrar_andamento":
       return <FormularioAndamento item={item} aoConcluir={aoConcluir} />;

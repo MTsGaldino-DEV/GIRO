@@ -1,5 +1,4 @@
 import { Aviso } from "@/components/aviso";
-import { FormularioConcluir } from "@/components/formulario-concluir";
 import { FormularioEncerrarInapto, FormularioCancelar } from "@/components/formularios-item";
 import { FormularioResultado } from "@/components/radar/formulario-resultado";
 import {
@@ -12,7 +11,6 @@ import {
   ProvedorEmailPronto,
 } from "@/components/radar/formularios-acompanhamento";
 import { FormularioComparecimento } from "@/components/formulario-comparecimento";
-import { acoesDaEtapa } from "@/lib/acoes-etapa";
 import { DESFECHO_ROTULO, formatarData, formatarDataHora } from "@/lib/dominio";
 import type { Clinica, ItemAberto, Papel } from "@/lib/tipos";
 
@@ -54,7 +52,7 @@ export function AcoesItem({
     // O provedor guarda o e-mail pronto fora dos formulários: depois do registro a
     // etapa muda, a página revalida e o formulário da etapa antiga some.
     <ProvedorEmailPronto>
-      {item.limite_marcacao_estourado && item.etapa !== "aguardando_documento" && (
+      {item.limite_marcacao_estourado && (
         <Aviso tom="forte" titulo="Prazo de marcação vencido">
           O limite para marcar era {formatarData(item.data_limite_marcar)} — sete
           dias antes do vencimento. Marcar depois disso já não deixa margem para
@@ -113,15 +111,6 @@ export function AcoesItem({
             <FormularioComparecimento itemId={item.item_id} />
           </Cartao>
         </>
-      )}
-
-      {item.etapa === "aguardando_documento" && (
-        <Cartao
-          titulo={acoesDaEtapa(item.etapa).principal?.rotulo ?? "Anexar ASO e concluir"}
-          descricao="O ASO é obrigatório: sem o documento anexado, o resultado apto não conclui o item. O relógio de 12 meses parte da data de realização do exame."
-        >
-          <FormularioConcluir item={item} />
-        </Cartao>
       )}
 
       {item.etapa === "inapto_em_tratativa" && (

@@ -34,7 +34,7 @@ export const STATUS_LEITURA: Record<StatusConformidade, string> = {
 };
 
 /**
- * As duas etapas aposentadas (migration 0034) ficam só para rotular o histórico
+ * As etapas aposentadas (migrations 0034 e 0035) ficam só para rotular o histórico
  * antigo; nenhum item aberto está nelas.
  */
 export const ETAPA_ROTULO: Record<Etapa | EtapaAposentada, string> = {
@@ -42,7 +42,6 @@ export const ETAPA_ROTULO: Record<Etapa | EtapaAposentada, string> = {
   data_solicitada: "Data solicitada (antigo)",
   data_proposta: "Aguardando QSMS",
   agendado: "Agendado",
-  aguardando_documento: "Aguardando documento",
   concluido: "Finalizado",
   inapto_em_tratativa: "Inapto — em tratativa",
   tratativa_com_qsms: "Inapto — aguardando QSMS",
@@ -50,6 +49,7 @@ export const ETAPA_ROTULO: Record<Etapa | EtapaAposentada, string> = {
   // Aposentadas: só o histórico antigo usa.
   confirmando_supervisor: "Confirmando com supervisor",
   enviado_clinica: "Exame feito — falta o ASO",
+  aguardando_documento: "Aguardando documento",
 };
 
 /** O que se espera de quem está com o item na mão. */
@@ -58,7 +58,6 @@ export const ETAPA_ACAO: Record<Etapa, string> = {
   data_solicitada: "Etapa antiga: enviar ao QSMS a data combinada com o supervisor",
   data_proposta: "Esperar o QSMS responder se pode naquele dia; cobrar se passar de 3 dias úteis. Se ele sugerir outra data, o item volta para Definir data",
   agendado: "Garantir o comparecimento e, depois do exame, registrar o resultado com o ASO",
-  aguardando_documento: "Anexar o ASO e concluir (itens antigos)",
   concluido: "Nada — ciclo encerrado",
   inapto_em_tratativa: "Resolver a tratativa clínica e enviá-la ao QSMS. O colaborador segue bloqueado",
   tratativa_com_qsms: "Esperar o QSMS avaliar a tratativa; registrar o resultado ou o que ele pediu a mais",
@@ -107,32 +106,6 @@ export const RESULTADO_ROTULO: Record<string, string> = {
   apto_com_restricao: "Apto com restrição",
   inapto: "Inapto",
 };
-
-/**
- * O "Tipo de exame" do ASO (coluna `eventos_requisito.tipo_exame`, migration 0033).
- * Só o retorno ao trabalho fica fora do ciclo: ele NÃO substitui o periódico
- * (regra de Matheus, 09/12/2026, vale também para a AVP). O admissional conta
- * como início do ciclo, igual ao periódico.
- *
- * Chamado de "motivo" aqui porque `TipoExame` (lib/conferencia-aso) já é ASO × AVP.
- */
-export type MotivoExame = "periodico" | "admissional" | "retorno";
-
-export const MOTIVOS_EXAME: { valor: MotivoExame; rotulo: string }[] = [
-  { valor: "periodico", rotulo: "Periódico" },
-  { valor: "admissional", rotulo: "Admissional" },
-  { valor: "retorno", rotulo: "Retorno ao trabalho" },
-];
-
-export const MOTIVO_EXAME_ROTULO: Record<MotivoExame, string> = {
-  periodico: "Periódico",
-  admissional: "Admissional",
-  retorno: "Retorno ao trabalho",
-};
-
-export function ehMotivoExame(valor: unknown): valor is MotivoExame {
-  return valor === "periodico" || valor === "admissional" || valor === "retorno";
-}
 
 /** Ordem de gravidade. Guia o padrão de ordenação dos dois painéis. */
 export const ORDEM_STATUS: StatusConformidade[] = [

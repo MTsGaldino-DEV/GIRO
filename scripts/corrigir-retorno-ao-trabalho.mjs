@@ -35,6 +35,14 @@ import { criarClienteAdmin } from "./lib/supabase.mjs";
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 carregarEnv(raiz);
 
+// OBSOLETO desde a tarde de 09/12/2026: Matheus decidiu que o ASO de retorno ao trabalho
+// VALE como periódico. Este script faz o contrário e só roda com --forcar. Para desfazer o
+// que ele fez, use scripts/restaurar-retorno-ao-trabalho.mjs.
+if (!process.argv.includes("--forcar")) {
+  console.error("Script obsoleto (a regra mudou). Use scripts/restaurar-retorno-ao-trabalho.mjs. Para rodar mesmo assim: --forcar.");
+  process.exit(1);
+}
+
 const gravar = process.argv.includes("--gravar");
 const pastaBase = path.join(os.homedir(), "OneDrive - ENGELMIG ENERGIA LTDA", "Área de Trabalho", "Colaboradores");
 

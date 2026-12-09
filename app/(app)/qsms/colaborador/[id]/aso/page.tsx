@@ -10,7 +10,6 @@ import { formatarData, RESULTADO_ROTULO, ETAPA_ROTULO, ehExameLancavel } from "@
 import { AcoesItem } from "@/components/acoes-item";
 import { DataExameEditavel } from "@/components/perfil/data-exame-editavel";
 import { ExcluirExame } from "@/components/perfil/excluir-exame";
-import { TipoExameEditavel } from "@/components/perfil/tipo-exame-editavel";
 import { LancarExameAnterior } from "@/components/perfil/lancar-exame-anterior";
 import type { Clinica } from "@/lib/tipos";
 
@@ -22,14 +21,13 @@ interface EventoLinha {
   requisito: string;
   data_realizado: string | null;
   data_documento: string;
-  vencia_em: string | null;
+  vencia_em: string;
   resultado: string;
   clinica: string | null;
   medico: string | null;
   documento_url: string | null;
   observacoes: string | null;
   estimado: boolean;
-  tipo_exame: string;
 }
 
 export default async function AbaAso({ params }: { params: Promise<{ id: string }> }) {
@@ -99,7 +97,6 @@ export default async function AbaAso({ params }: { params: Promise<{ id: string 
                 <tr>
                   <th scope="col">Documento</th>
                   <th scope="col">Requisito</th>
-                  <th scope="col">Tipo</th>
                   <th scope="col">Realizado</th>
                   <th scope="col">Venceu/vence</th>
                   <th scope="col">Resultado</th>
@@ -122,9 +119,6 @@ export default async function AbaAso({ params }: { params: Promise<{ id: string 
                       )}
                     </td>
                     <td className="text-label">{evento.requisito}</td>
-                    <td className="text-label">
-                      <TipoExameEditavel eventoId={evento.id} valor={evento.tipo_exame} />
-                    </td>
                     <td className="tabular">
                       <DataExameEditavel
                         eventoId={evento.id}

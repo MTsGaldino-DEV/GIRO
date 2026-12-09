@@ -36,19 +36,6 @@ export function classificarExame(relativo) {
   return { tipo: null, motivo: "nome não indica ASO nem avaliação psicológica" };
 }
 
-/**
- * O nome indica exame de RETORNO AO TRABALHO ("ASO RT 2025", "...retorno...")?
- * Retorno não substitui o periódico (regra de 09/12/2026, 0033), então um arquivo
- * assim nunca entra sozinho como periódico: vai para a conferência manual. O nome
- * é só um palpite (já enganou nos dois sentidos); quem decide é a pessoa que lê o
- * documento. `relativo` pode ser o caminho inteiro: só o nome do arquivo conta.
- */
-export function ehNomeDeRetorno(relativo) {
-  const nome = relativo.split(/[\\/]/).pop();
-  const n = normalizarNome(nome.replace(/\.[^.]+$/, "").replace(/[_\-.]+/g, " "));
-  return /(^|[^A-Z0-9])RT([^A-Z0-9]|$)|RETORNO/.test(n);
-}
-
 /** O arquivo parece um ASO? */
 export const ehCandidatoAso = (relativo) => ({ candidato: classificarExame(relativo).tipo === "aso" });
 
