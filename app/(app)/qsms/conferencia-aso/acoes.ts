@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { exigirOperador } from "@/lib/perfil";
-import { hojeIso } from "@/lib/dominio";
+import { ehMotivoExame, hojeIso, type MotivoExame } from "@/lib/dominio";
 import {
   ehResultadoAso,
   ehTipoExame,
@@ -110,6 +110,9 @@ const esquemaConfirmar = z.object({
   data_documento: z.string(),
   resultado: z.string().refine(ehResultadoAso, "Escolha o resultado do exame."),
   tipo: z.string().refine(ehTipoExame, "Escolha o tipo do exame."),
+  // Periódico, admissional ou retorno ao trabalho (0033). Retorno não reinicia o
+  // ciclo do periódico. A linha que só confere a data do Radar não envia o campo.
+  tipo_exame: z.string().refine(ehMotivoExame, "Escolha se o exame é periódico, admissional ou de retorno ao trabalho."),
   tambem_avp: z.boolean(),
 });
 
@@ -138,12 +141,14 @@ export async function confirmarAsoConferencia(_anterior: Acao | null, formData: 
     data_documento: String(formData.get("data_documento") ?? ""),
     resultado: formData.get("resultado") ?? "apto",
     tipo: formData.get("tipo"),
+    tipo_exame: formData.get("tipo_exame") ?? "periodico",
     tambem_avp: formData.get("tambem_avp") === "on",
   });
   if (!analise.success) {
     return { ok: false, erro: analise.error.issues[0]?.message ?? "Dados inválidos." };
   }
   const { arquivo_id, data_documento, resultado, tipo, tambem_avp } = analise.data;
+  const tipoExame = analise.data.tipo_exame as MotivoExame;
 
   const erroData = validarDataConferencia(data_documento, hojeIso());
   if (erroData) return { ok: false, erro: erroData };
@@ -159,6 +164,7 @@ export async function confirmarAsoConferencia(_anterior: Acao | null, formData: 
     p_resultado: resultado,
     p_tipo: tipo,
     p_tambem_avp: tambem_avp,
+    p_tipo_exame: tipoExame,
   });
   if (error) return { ok: false, erro: mensagemDeErro(error) };
 
@@ -172,7 +178,7 @@ export async function confirmarAsoConferencia(_anterior: Acao | null, formData: 
 
   revalidar();
 
-  const registrado = mensagemRegistrado(tipo, tambem_avp);
+  const registrado = mensagemRegistrado(tipo, tambem_avp, tipoExame);
   const encerrados: ItemComAgendamento[] = [];
   for (const item of comAgendamento) {
     if (await agendamentoEncerrado(supabase, item)) encerrados.push(item);

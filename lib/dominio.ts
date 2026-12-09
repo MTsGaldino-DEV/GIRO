@@ -105,6 +105,32 @@ export const RESULTADO_ROTULO: Record<string, string> = {
   inapto: "Inapto",
 };
 
+/**
+ * O "Tipo de exame" do ASO (coluna `eventos_requisito.tipo_exame`, migration 0033).
+ * Só o retorno ao trabalho fica fora do ciclo: ele NÃO substitui o periódico
+ * (regra de Matheus, 09/12/2026, vale também para a AVP). O admissional conta
+ * como início do ciclo, igual ao periódico.
+ *
+ * Chamado de "motivo" aqui porque `TipoExame` (lib/conferencia-aso) já é ASO × AVP.
+ */
+export type MotivoExame = "periodico" | "admissional" | "retorno";
+
+export const MOTIVOS_EXAME: { valor: MotivoExame; rotulo: string }[] = [
+  { valor: "periodico", rotulo: "Periódico" },
+  { valor: "admissional", rotulo: "Admissional" },
+  { valor: "retorno", rotulo: "Retorno ao trabalho" },
+];
+
+export const MOTIVO_EXAME_ROTULO: Record<MotivoExame, string> = {
+  periodico: "Periódico",
+  admissional: "Admissional",
+  retorno: "Retorno ao trabalho",
+};
+
+export function ehMotivoExame(valor: unknown): valor is MotivoExame {
+  return valor === "periodico" || valor === "admissional" || valor === "retorno";
+}
+
 /** Ordem de gravidade. Guia o padrão de ordenação dos dois painéis. */
 export const ORDEM_STATUS: StatusConformidade[] = [
   "sem_registro",

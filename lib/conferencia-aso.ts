@@ -2,6 +2,8 @@
 // validação da data digitada, tipo de exame, rótulos de motivo e de resultado. Testado em
 // scripts/teste-conferencia-aso.mjs.
 
+import type { MotivoExame } from "./dominio";
+
 export type ResultadoAso = "apto" | "apto_com_restricao" | "inapto";
 
 export const RESULTADOS_ASO: { valor: ResultadoAso; rotulo: string }[] = [
@@ -34,9 +36,25 @@ export function podeMarcarAvp(a: { tipo: TipoExame; exigeAvp: boolean; resultado
   return a.tipo === "aso" && a.exigeAvp && a.resultado !== "inapto";
 }
 
-export function mensagemRegistrado(tipo: TipoExame, tambemAvp: boolean): string {
-  if (tipo === "avp") return "Avaliação psicológica registrada.";
-  return tambemAvp ? "ASO e avaliação psicológica registrados." : "ASO registrado.";
+export function mensagemRegistrado(tipo: TipoExame, tambemAvp: boolean, motivo: MotivoExame = "periodico"): string {
+  const base =
+    tipo === "avp"
+      ? "Avaliação psicológica registrada."
+      : tambemAvp
+        ? "ASO e avaliação psicológica registrados."
+        : "ASO registrado.";
+  // Retorno ao trabalho não reinicia o periódico: avisa para ninguém achar que a pessoa ficou em dia.
+  return motivo === "retorno" ? `${base} Retorno ao trabalho: o vencimento do periódico não mudou.` : base;
+}
+
+/**
+ * Palpite do tipo de exame pelo nome do arquivo ("ASO RT 2025.pdf", "…retorno…").
+ * É só o valor inicial do campo: o nome já enganou nos dois sentidos (um
+ * "AV PSIC RT 2025" era periódico; um retorno sem "RT" no nome passou como
+ * periódico), então quem decide é a pessoa que confere o documento.
+ */
+export function sugerirMotivoPeloNome(nomeArquivo: string): MotivoExame {
+  return /(^|[^a-z0-9])rt([^a-z0-9]|$)|retorno/i.test(nomeArquivo) ? "retorno" : "periodico";
 }
 
 /** Depois de conferir a data de um exame que já estava no Radar. */
@@ -77,6 +95,8 @@ export function rotuloMotivo(motivo: string | null | undefined): string {
       return "Data sugerida pelo leitor local (manuscrita): confira no arquivo antes de confirmar.";
     case "data_sugerida_ocr":
       return "Data lida no documento: confira no arquivo antes de confirmar.";
+    case "retorno_ao_trabalho":
+      return "O nome do arquivo indica retorno ao trabalho: confira o tipo de exame e a data no documento. Retorno não substitui o periódico.";
     case "radar_diverge":
       return "A data lida no arquivo não bate com o Radar: confira no documento.";
     case "radar_sem_leitura":

@@ -75,6 +75,7 @@ async function examesVigentes(db, temColuna) {
          join colaboradores c on c.id = e.colaborador_id
          join tipos_requisito t on t.id = e.tipo_requisito_id
         where c.ativo and e.resultado in ('apto', 'apto_com_restricao')
+          and e.tipo_exame <> 'retorno'
           and (t.nome = 'ASO Periódico' or (t.nome = 'Avaliação Psicossocial (AVP)' and c.exige_avp))
         order by e.colaborador_id, e.tipo_requisito_id, coalesce(e.data_realizado, e.data_documento) desc
      )

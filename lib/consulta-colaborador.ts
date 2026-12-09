@@ -107,13 +107,16 @@ export interface EventoColaborador {
   requisito: string;
   data_realizado: string | null;
   data_documento: string;
-  vencia_em: string;
+  /** Nulo no exame de retorno ao trabalho: ele não define vencimento (0033). */
+  vencia_em: string | null;
   resultado: string;
   clinica: string | null;
   medico: string | null;
   documento_url: string | null;
   observacoes: string | null;
   estimado: boolean;
+  /** periodico, admissional ou retorno (0033). */
+  tipo_exame: string;
 }
 
 /**

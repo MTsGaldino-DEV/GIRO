@@ -76,6 +76,8 @@ export async function buscarConcluidos(
       .from("eventos_requisito")
       .select("id, colaborador_id, data_documento, tipos_requisito(nome), colaboradores!inner(nome, supervisor_id, supervisores(nome))")
       .in("resultado", ["apto", "apto_com_restricao"])
+      // Retorno ao trabalho não conclui ciclo (0033), igual a fn_conclusoes_por_mes.
+      .neq("tipo_exame", "retorno")
       .gte("data_documento", desde)
       .lt("data_documento", ate);
     if (supervisorId) q = q.eq("colaboradores.supervisor_id", supervisorId);
@@ -117,6 +119,8 @@ export async function buscarEventosAntecedencia(
       .from("eventos_requisito")
       .select("id, colaborador_id, tipo_requisito_id, data_documento, estimado, tipos_requisito(periodicidade_meses), colaboradores!inner(supervisor_id)")
       .in("resultado", ["apto", "apto_com_restricao"])
+      // A antecedência de cada exame mede o ciclo do periódico: retorno ao trabalho não entra.
+      .neq("tipo_exame", "retorno")
       .lt("data_documento", ate);
     if (supervisorId) q = q.eq("colaboradores.supervisor_id", supervisorId);
     return q.order("id").range(de, fim);

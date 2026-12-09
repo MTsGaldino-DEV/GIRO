@@ -11,6 +11,7 @@ import { carregarExames, type EventoColaborador } from "@/lib/consulta-colaborad
 import type { Clinica, ItemAberto } from "@/lib/tipos";
 import { DataExameEditavel } from "./data-exame-editavel";
 import { ExcluirExame } from "./excluir-exame";
+import { TipoExameEditavel } from "./tipo-exame-editavel";
 import { usePerfilColaborador } from "./contexto";
 import { LancarExameAnterior, type RequisitoLancavel } from "./lancar-exame-anterior";
 
@@ -106,7 +107,8 @@ export function AbaAso({
       <div className="card">
         <h3 className="mb-1">Exames realizados</h3>
         <p className="text-ink-muted text-label mb-3">
-          Data errada? Use o lápis. O vencimento é recalculado e a correção fica no histórico.
+          Data ou tipo errado? Use o lápis. O vencimento é recalculado e a correção fica no histórico.
+          Exame de retorno ao trabalho não conta para o vencimento: a pessoa continua precisando do periódico.
         </p>
         {avisoCorrecao && (
           <p role="status" className="text-label mb-3">
@@ -120,12 +122,13 @@ export function AbaAso({
           <Vazio>Nenhum exame registrado.</Vazio>
         ) : (
           <div className="overflow-x-auto">
-            <table className="tabela" style={{ minWidth: 760 }}>
+            <table className="tabela" style={{ minWidth: 860 }}>
               <caption className="sr-only">Histórico de exames</caption>
               <thead>
                 <tr>
                   <th scope="col">Documento</th>
                   <th scope="col">Requisito</th>
+                  <th scope="col">Tipo</th>
                   <th scope="col">Realizado</th>
                   <th scope="col">Venceu/vence</th>
                   <th scope="col">Resultado</th>
@@ -148,6 +151,9 @@ export function AbaAso({
                       )}
                     </td>
                     <td className="text-label">{evento.requisito}</td>
+                    <td className="text-label">
+                      <TipoExameEditavel eventoId={evento.id} valor={evento.tipo_exame} aoSalvar={aoCorrigir} />
+                    </td>
                     <td className="tabular">
                       <DataExameEditavel
                         eventoId={evento.id}

@@ -18,7 +18,7 @@ import {
   TIPOS_EXAME,
   type TipoExame,
 } from "@/lib/conferencia-aso";
-import { formatarData } from "@/lib/dominio";
+import { formatarData, MOTIVOS_EXAME, type MotivoExame } from "@/lib/dominio";
 import type { EmailPronto as EmailProntoDados } from "@/lib/email-qsms";
 
 export interface ArquivoConferencia {
@@ -28,6 +28,8 @@ export interface ArquivoConferencia {
   nomeArquivo: string;
   /** Palpite da automação pelo nome; a pessoa pode trocar. */
   tipo: TipoExame;
+  /** Palpite pelo nome do arquivo (RT/retorno); a pessoa confirma olhando o documento. */
+  motivoExameSugerido: MotivoExame;
   exigeAvp: boolean;
   caminho: string;
   /** URL assinada para abrir o PDF; null se a assinatura falhou. */
@@ -96,6 +98,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   const [estado, setEstado] = useState<Acao | null>(null);
   const [pendente, setPendente] = useState(false);
   const [tipo, setTipo] = useState<TipoExame>(arquivo.tipo);
+  const [motivoExame, setMotivoExame] = useState<MotivoExame>(arquivo.motivoExameSugerido);
   const [resultado, setResultado] = useState("apto");
   const [registrado, setRegistrado] = useState("");
   const emAndamento = useRef(false);
@@ -126,7 +129,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
       setRegistrado(
         dataRadar
           ? mensagemConferida(dataRadar, String(dados.get("data_documento")))
-          : mensagemRegistrado(tipo, dados.get("tambem_avp") === "on")
+          : mensagemRegistrado(tipo, dados.get("tambem_avp") === "on", motivoExame)
       );
     }
     setEstado(resposta);
@@ -144,6 +147,7 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
   const idCampo = `data-${arquivo.id}`;
   const idResultado = `resultado-${arquivo.id}`;
   const idTipo = `tipo-${arquivo.id}`;
+  const idMotivo = `motivo-exame-${arquivo.id}`;
   const mostraAvp = !dataRadar && podeMarcarAvp({ tipo, exigeAvp: arquivo.exigeAvp, resultado });
 
   return (
@@ -204,6 +208,23 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
             </select>
           </div>
           )}
+          {!dataRadar && (
+          <div>
+            <label className="label" htmlFor={idMotivo}>Tipo de exame</label>
+            <select
+              id={idMotivo}
+              name="tipo_exame"
+              className="field"
+              value={motivoExame}
+              onChange={(e) => setMotivoExame(e.target.value as MotivoExame)}
+              aria-describedby={motivoExame === "retorno" ? `${idMotivo}-aviso` : undefined}
+            >
+              {MOTIVOS_EXAME.map((m) => (
+                <option key={m.valor} value={m.valor}>{m.rotulo}</option>
+              ))}
+            </select>
+          </div>
+          )}
           <div>
             <label className="label" htmlFor={idCampo}>
               Data do exame
@@ -236,6 +257,12 @@ export function LinhaConferencia({ arquivo }: { arquivo: ArquivoConferencia }) {
           </div>
           )}
           <BotaoConfirmar pendente={pendente} />
+          {!dataRadar && motivoExame === "retorno" && (
+            <p id={`${idMotivo}-aviso`} className="basis-full m-0 text-caption text-ink-muted">
+              Retorno ao trabalho não substitui o periódico: o vencimento da pessoa não muda e
+              ela continua precisando do exame periódico.
+            </p>
+          )}
           {mostraAvp && (
             <label className="flex basis-full items-center gap-2 text-label">
               <input type="checkbox" name="tambem_avp" />

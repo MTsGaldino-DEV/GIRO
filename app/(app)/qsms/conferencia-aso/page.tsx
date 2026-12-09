@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { exigirOperador } from "@/lib/perfil";
 import { criarClienteServidor } from "@/lib/supabase/server";
 import { urlAssinada } from "@/lib/storage";
-import { rotuloMotivo, type TipoExame } from "@/lib/conferencia-aso";
+import { rotuloMotivo, sugerirMotivoPeloNome, type TipoExame } from "@/lib/conferencia-aso";
 import { CabecalhoPagina } from "@/components/cabecalho-pagina";
 import { Vazio } from "@/components/aviso";
 import { LinhaConferencia, ProvedorAvisoConferencia, type ArquivoConferencia } from "@/components/conferencia-aso/linha-conferencia";
@@ -50,6 +50,7 @@ export default async function PaginaConferenciaAso() {
       matricula: l.colaboradores?.matricula ?? null,
       nomeArquivo: l.nome_arquivo,
       tipo: l.tipo,
+      motivoExameSugerido: sugerirMotivoPeloNome(l.nome_arquivo),
       exigeAvp: l.colaboradores?.exige_avp ?? false,
       caminho: l.storage_path,
       url: await urlAssinada(supabase, l.storage_path),
