@@ -2,7 +2,7 @@
 // ausência de segredo nas mensagens. Sem rede e sem banco: `fetch` é injetado.
 // Rodar: npm run teste:neo-cliente
 import assert from "node:assert/strict";
-import { ErroNeo, listarColaboradoresNeo, validarLinha } from "../lib/neo.ts";
+import { alterarSituacaoNeo, ErroNeo, listarColaboradoresNeo, validarLinha } from "../lib/neo.ts";
 
 let falhas = 0;
 async function caso(nome, fn) {
@@ -167,6 +167,38 @@ await caso("validarLinha rejeita tipos errados e datas fora do formato", () => {
   assert.throws(() => validarLinha({ ...linha(1), ativo: "sim" }), ErroNeo);
   assert.throws(() => validarLinha({ ...linha(1), cpf: 123 }), ErroNeo);
   assert.throws(() => validarLinha({ ...linha(1), data_desligamento: "16/11/2026" }), ErroNeo);
+});
+
+await caso("desligar manda ação, id e data, com o segredo", async () => {
+  const { buscar, chamadas } = falso([resposta({ ok: true })]);
+  await alterarSituacaoNeo(uuid(1), false, "2026-12-10", opcoes(buscar));
+  assert.deepEqual(chamadas[0].corpo, { acao: "desligar", id: uuid(1), data: "2026-12-10" });
+  assert.equal(chamadas[0].init.method, "POST");
+  assert.equal(chamadas[0].init.headers["x-giro-segredo"], SEGREDO);
+});
+
+await caso("reativar manda só ação e id", async () => {
+  const { buscar, chamadas } = falso([resposta({ ok: true })]);
+  await alterarSituacaoNeo(uuid(1), true, "2026-12-10", opcoes(buscar));
+  assert.deepEqual(chamadas[0].corpo, { acao: "reativar", id: uuid(1) });
+});
+
+await caso("falha na escrita lança ErroNeo sem vazar o segredo", async () => {
+  const respostas = [
+    resposta({ erro: SEGREDO }, 400),
+    resposta({ erro: "x" }, 401),
+    resposta({ erro: "x" }, 404),
+    resposta({ erro: "x" }, 500),
+    resposta({}),
+    () => { throw new Error(`rede ${SEGREDO}`); },
+  ];
+  for (const r of respostas) {
+    const { buscar } = falso([r]);
+    await assert.rejects(
+      alterarSituacaoNeo(uuid(1), false, "2026-12-10", opcoes(buscar)),
+      (e) => e instanceof ErroNeo && !e.message.includes(SEGREDO)
+    );
+  }
 });
 
 if (falhas) {

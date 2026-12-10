@@ -1,7 +1,7 @@
 /**
- * Cliente da porta de leitura da CENTRAL-NEO (Edge Function `giro-colaboradores`).
+ * Cliente da porta da CENTRAL-NEO (Edge Function `giro-colaboradores`).
  *
- * Só LISTA. O segredo (`NEO_INTEGRACAO_SEGREDO`) e a URL (`NEO_INTEGRACAO_URL`)
+ * Lista o cadastro e desliga ou reativa. O segredo (`NEO_INTEGRACAO_SEGREDO`) e a URL (`NEO_INTEGRACAO_URL`)
  * vêm do ambiente do servidor e nunca aparecem em mensagem de erro, log nem
  * resposta: toda falha vira um `ErroNeo` com texto em português escrito aqui,
  * sem repassar o corpo da resposta nem a mensagem original da rede.
@@ -82,13 +82,8 @@ export type OpcoesNeo = {
   tempoLimiteMs?: number;
 };
 
-/**
- * Lê TODO o cadastro da NEO, página a página (até 500 linhas por chamada), e só
- * devolve se a listagem veio completa: a quantidade recebida precisa ser igual ao
- * `total` informado pela última página. Qualquer falha lança `ErroNeo` — nunca
- * devolve uma lista parcial.
- */
-export async function listarColaboradoresNeo(opcoes: OpcoesNeo = {}): Promise<LinhaNeo[]> {
+/** Um POST para a função da NEO; devolve o JSON ou lança `ErroNeo`. */
+async function enviar(corpo: Record<string, string>, opcoes: OpcoesNeo): Promise<unknown> {
   const url = opcoes.url ?? process.env.NEO_INTEGRACAO_URL;
   const segredo = opcoes.segredo ?? process.env.NEO_INTEGRACAO_SEGREDO;
   if (!url || !segredo) throw new ErroNeo("Integração com a NEO não configurada.");
@@ -96,6 +91,62 @@ export async function listarColaboradoresNeo(opcoes: OpcoesNeo = {}): Promise<Li
   const buscar = opcoes.buscar ?? fetch;
   const tempoLimiteMs = opcoes.tempoLimiteMs ?? TEMPO_LIMITE_PADRAO_MS;
 
+  const controle = new AbortController();
+  const relogio = setTimeout(() => controle.abort(), tempoLimiteMs);
+  let resposta: Response;
+  try {
+    resposta = await buscar(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-giro-segredo": segredo },
+      body: JSON.stringify(corpo),
+      signal: controle.signal,
+    });
+  } catch {
+    throw new ErroNeo(
+      controle.signal.aborted
+        ? "A NEO demorou demais para responder (tempo limite)."
+        : "Não foi possível falar com a NEO."
+    );
+  } finally {
+    clearTimeout(relogio);
+  }
+
+  if (resposta.status === 401) throw new ErroNeo("A NEO recusou o acesso da integração.");
+  if (!resposta.ok) throw new ErroNeo(`A NEO respondeu com erro (HTTP ${resposta.status}).`);
+
+  let dados: unknown;
+  try {
+    dados = await resposta.json();
+  } catch {
+    throw new ErroNeo("Resposta inválida da NEO.");
+  }
+  return dados;
+}
+
+/**
+ * Desliga ou reativa o cadastro na NEO. `data` só vale para o desligamento.
+ * Lança `ErroNeo` se a NEO não confirmar a gravação.
+ */
+export async function alterarSituacaoNeo(
+  neoId: string,
+  ativo: boolean,
+  data: string,
+  opcoes: OpcoesNeo = {}
+): Promise<void> {
+  const corpo: Record<string, string> = ativo
+    ? { acao: "reativar", id: neoId }
+    : { acao: "desligar", id: neoId, data };
+  const d = (await enviar(corpo, opcoes)) as { ok?: unknown } | null;
+  if (d?.ok !== true) throw new ErroNeo("A NEO não confirmou a gravação.");
+}
+
+/**
+ * Lê TODO o cadastro da NEO, página a página (até 500 linhas por chamada), e só
+ * devolve se a listagem veio completa: a quantidade recebida precisa ser igual ao
+ * `total` informado pela última página. Qualquer falha lança `ErroNeo` — nunca
+ * devolve uma lista parcial.
+ */
+export async function listarColaboradoresNeo(opcoes: OpcoesNeo = {}): Promise<LinhaNeo[]> {
   const todas: LinhaNeo[] = [];
   let apos: string | null = null;
   let total = -1;
@@ -104,35 +155,8 @@ export async function listarColaboradoresNeo(opcoes: OpcoesNeo = {}): Promise<Li
     const corpo: { acao: "listar"; apos?: string } = { acao: "listar" };
     if (apos !== null) corpo.apos = apos;
 
-    const controle = new AbortController();
-    const relogio = setTimeout(() => controle.abort(), tempoLimiteMs);
-    let resposta: Response;
-    try {
-      resposta = await buscar(url, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-giro-segredo": segredo },
-        body: JSON.stringify(corpo),
-        signal: controle.signal,
-      });
-    } catch {
-      throw new ErroNeo(
-        controle.signal.aborted
-          ? "A NEO demorou demais para responder (tempo limite)."
-          : "Não foi possível falar com a NEO."
-      );
-    } finally {
-      clearTimeout(relogio);
-    }
+    const dados = await enviar(corpo, opcoes);
 
-    if (resposta.status === 401) throw new ErroNeo("A NEO recusou o acesso da integração.");
-    if (!resposta.ok) throw new ErroNeo(`A NEO respondeu com erro (HTTP ${resposta.status}).`);
-
-    let dados: unknown;
-    try {
-      dados = await resposta.json();
-    } catch {
-      throw new ErroNeo("Resposta inválida da NEO.");
-    }
     const d = dados as { linhas?: unknown; proxima?: unknown; total?: unknown } | null;
     if (!d || !Array.isArray(d.linhas) || typeof d.total !== "number" ||
         (d.proxima !== null && typeof d.proxima !== "string")) {

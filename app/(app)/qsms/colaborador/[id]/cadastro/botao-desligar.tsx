@@ -71,8 +71,8 @@ export function BotaoDesligar({
       {colaborador.ativo ? (
         <p className="text-label m-0">
           Desligado, o colaborador sai do semáforo e para de gerar pendência de
-          ASO. O histórico, os exames e os documentos continuam na base, e
-          reativar devolve tudo.
+          ASO. Vale também na NEO. O histórico, os exames e os documentos
+          continuam na base, e reativar devolve tudo.
         </p>
       ) : (
         <p className="text-label m-0">
@@ -99,6 +99,9 @@ export function BotaoDesligar({
       </div>
 
       {estado && !estado.ok && <MensagemErro>{estado.erro}</MensagemErro>}
+      {estado?.ok && !colaborador.ativo && (
+        <span role="status" className="text-label text-ink-muted">{estado.mensagem}</span>
+      )}
     </form>
   );
 }

@@ -8,7 +8,8 @@ import { criarClienteAdmin } from "@/lib/supabase/admin";
 import { exigirAdmin, exigirOperador } from "@/lib/perfil";
 import { BUCKET_FOTOS } from "@/lib/colaborador";
 import { BUCKET_ASOS, BUCKET_DOCUMENTOS } from "@/lib/storage";
-import { SITUACAO_ROTULO } from "@/lib/dominio";
+import { hojeIso, SITUACAO_ROTULO } from "@/lib/dominio";
+import { alterarSituacaoNeo, ErroNeo } from "@/lib/neo";
 import { CAMPOS_COLABORADOR, type CampoColaborador } from "@/lib/campos-colaborador";
 import type { Situacao } from "@/lib/tipos";
 
@@ -367,6 +368,10 @@ async function textoDaMudanca(
  * gerar pendência — ninguém é cobrado por quem não trabalha mais aqui.
  * Reativar devolve tudo, sem perda.
  *
+ * Vale nos dois sistemas: quem está ligado à NEO é gravado lá primeiro, e o GIRO
+ * só muda se a NEO confirmar. Sem isso a sincronização diária, que copia
+ * `ativo` da NEO, desfaz o desligamento na manhã seguinte.
+ *
  * Aberta a qualquer operador (admin, QSMS ou supervisor), como o resto do
  * cadastro; a RLS e o `exigirOperador()` barram quem não é operador. Também é
  * chamada pelo botão "Reativar" da lista de Colaboradores (situação Desligados).
@@ -384,7 +389,25 @@ export async function alternarAtivo(_anterior: Acao | null, formData: FormData):
   const ativo = analise.data.ativo === "true";
   const supabase = await criarClienteServidor();
 
-  const { error } = await supabase.from("colaboradores").update({ ativo }).eq("id", id);
+  const { data: atual } = await supabase.from("colaboradores").select("neo_id").eq("id", id).maybeSingle();
+  if (!atual) return { ok: false, erro: "Colaborador não encontrado." };
+
+  const hoje = hojeIso();
+  if (atual.neo_id) {
+    try {
+      await alterarSituacaoNeo(atual.neo_id, ativo, hoje);
+    } catch (e) {
+      const motivo = e instanceof ErroNeo ? e.message : "Não foi possível falar com a NEO.";
+      return { ok: false, erro: `${motivo} Nada foi alterado no GIRO.` };
+    }
+  }
+
+  // Cliente de serviço: `data_desligamento` não está entre as colunas que o
+  // operador edita direto (0021/0023). O `exigirOperador()` acima é a barreira.
+  const { error } = await criarClienteAdmin()
+    .from("colaboradores")
+    .update({ ativo, data_desligamento: ativo ? null : hoje })
+    .eq("id", id);
   if (error) return { ok: false, erro: error.message };
 
   await registrarCampos(
@@ -397,7 +420,13 @@ export async function alternarAtivo(_anterior: Acao | null, formData: FormData):
   revalidatePath(`/qsms/colaborador/${id}`, "layout");
   revalidatePath("/radar");
   revalidatePath("/colaboradores");
-  return { ok: true, mensagem: ativo ? "Colaborador reativado." : "Colaborador desligado." };
+  const feito = ativo ? "reativado" : "desligado";
+  return {
+    ok: true,
+    mensagem: atual.neo_id
+      ? `Colaborador ${feito} no GIRO e na NEO.`
+      : `Colaborador ${feito} só no GIRO: o cadastro não está ligado à NEO.`,
+  };
 }
 
 // ---------------------------------------------------------------------------
