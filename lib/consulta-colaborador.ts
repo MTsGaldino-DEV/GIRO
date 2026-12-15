@@ -197,6 +197,67 @@ export async function carregarDocumentos(
   return { documentos, links };
 }
 
+/** Os dois exames que a aba Documentos sempre mostra, na ordem em que aparecem. */
+export const REQUISITOS_DOCUMENTO_EXAME = ["ASO Periódico", "Avaliação Psicossocial (AVP)"] as const;
+
+export interface UltimoExame {
+  requisito: (typeof REQUISITOS_DOCUMENTO_EXAME)[number];
+  /** Exame mais recente do requisito; null quando a pessoa nunca fez/registrou. */
+  evento: EventoColaborador | null;
+}
+
+/**
+ * Último exame de cada requisito (ASO e AVP), pela data do documento.
+ *
+ * Função pura: recebe os eventos já ordenados ou não e devolve sempre as duas
+ * linhas, para a aba poder dizer "sem registro" em vez de sumir com a linha.
+ */
+export function escolherUltimosExames(eventos: EventoColaborador[]): UltimoExame[] {
+  return REQUISITOS_DOCUMENTO_EXAME.map((requisito) => {
+    const doRequisito = eventos
+      .filter((e) => e.requisito === requisito)
+      .sort((a, b) => b.data_documento.localeCompare(a.data_documento));
+    return { requisito, evento: doRequisito[0] ?? null };
+  });
+}
+
+/**
+ * Último ASO e última AVP do colaborador, com URL assinada do arquivo.
+ *
+ * Não copia nada para `documentos_colaborador`: o arquivo continua preso ao
+ * exame (bucket `asos`) e a aba só o exibe, então um exame novo passa a aparecer
+ * sozinho, sem uma segunda cópia para ficar desatualizada.
+ */
+export async function carregarUltimosExames(
+  supabase: SupabaseClient,
+  colaboradorId: string
+): Promise<{ ultimos: UltimoExame[]; links: Record<string, string> }> {
+  const { data } = await supabase
+    .from("vw_eventos_colaborador")
+    .select("*")
+    .eq("colaborador_id", colaboradorId)
+    .in("requisito", [...REQUISITOS_DOCUMENTO_EXAME]);
+
+  const ultimos = escolherUltimosExames((data ?? []) as EventoColaborador[]);
+  const comArquivo = ultimos
+    .map((u) => u.evento)
+    .filter((e): e is EventoColaborador => !!e && !!e.documento_url);
+
+  const links: Record<string, string> = {};
+  if (comArquivo.length > 0) {
+    const { data: assinadas } = await supabase.storage
+      .from("asos")
+      .createSignedUrls(comArquivo.map((e) => e.documento_url!), 3600);
+    const porCaminho = new Map((assinadas ?? []).map((a) => [a.path, a.signedUrl]));
+    for (const evento of comArquivo) {
+      const url = porCaminho.get(evento.documento_url!);
+      if (url) links[evento.id] = url;
+    }
+  }
+
+  return { ultimos, links };
+}
+
 /**
  * Tipos sugeridos no formulário de anexo.
  *

@@ -8,9 +8,12 @@ import { Badge } from "@/components/ui/badge";
 import { formatarData, formatarDataHora } from "@/lib/dominio";
 import {
   carregarDocumentos,
+  carregarUltimosExames,
   TIPOS_DOCUMENTO,
   type DocumentoColaborador,
+  type UltimoExame,
 } from "@/lib/consulta-colaborador";
+import { LinksDocumento } from "@/components/links-documento";
 import { anexarDocumento, type Acao } from "@/app/(app)/qsms/colaborador/acoes-documentos";
 import { EditarDocumento } from "./editar-documento";
 
@@ -46,15 +49,22 @@ function BotaoEnviar() {
 export function AbaDocumentos({ colaboradorId }: { colaboradorId: string }) {
   const [documentos, setDocumentos] = useState<DocumentoColaborador[]>([]);
   const [links, setLinks] = useState<Record<string, string>>({});
+  const [ultimos, setUltimos] = useState<UltimoExame[]>([]);
+  const [linksExames, setLinksExames] = useState<Record<string, string>>({});
   const [carregando, setCarregando] = useState(true);
   const [estado, acao] = useActionState<Acao | null, FormData>(anexarDocumento, null);
   const [emEdicao, setEmEdicao] = useState<DocumentoColaborador | null>(null);
 
   const buscar = useCallback(async () => {
     const supabase = criarClienteNavegador();
-    const resultado = await carregarDocumentos(supabase, colaboradorId);
+    const [resultado, exames] = await Promise.all([
+      carregarDocumentos(supabase, colaboradorId),
+      carregarUltimosExames(supabase, colaboradorId),
+    ]);
     setDocumentos(resultado.documentos);
     setLinks(resultado.links);
+    setUltimos(exames.ultimos);
+    setLinksExames(exames.links);
     setCarregando(false);
   }, [colaboradorId]);
 
@@ -148,6 +158,56 @@ export function AbaDocumentos({ colaboradorId }: { colaboradorId: string }) {
 
           {estado && !estado.ok && <MensagemErro>{estado.erro}</MensagemErro>}
         </form>
+      </div>
+
+      <div className="card">
+        <h3 className="mb-1">Último ASO e última AVP</h3>
+        <p className="text-ink-muted text-label mb-3">
+          Vêm dos exames registrados na aba ASO e se atualizam sozinhos a cada exame novo.
+        </p>
+
+        {carregando ? (
+          <div className="esqueleto h-16" aria-busy="true" />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="tabela" style={{ minWidth: 520 }}>
+              <caption className="sr-only">Último ASO e última AVP do colaborador</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Exame</th>
+                  <th scope="col">Realizado</th>
+                  <th scope="col">Resultado</th>
+                  <th scope="col"><span className="sr-only">Arquivo</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {ultimos.map(({ requisito, evento }) => (
+                  <tr key={requisito}>
+                    <td className="font-medium">{requisito}</td>
+                    {evento ? (
+                      <>
+                        <td className="tabular">{formatarData(evento.data_documento)}</td>
+                        <td className="text-label">{evento.resultado}</td>
+                        <td>
+                          <LinksDocumento
+                            url={linksExames[evento.id]}
+                            requisito={evento.requisito}
+                            dataDocumento={evento.data_documento}
+                            caminho={evento.documento_url}
+                          />
+                        </td>
+                      </>
+                    ) : (
+                      <td colSpan={3} className="text-caption text-ink-faint">
+                        sem registro
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       <div className="card">
