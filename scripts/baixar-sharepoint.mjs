@@ -21,7 +21,9 @@
 //               no mapa vai para a pasta com o nome oficial, que já existe no disco; os demais,
 //               para o nome da pasta no SharePoint. Não toca em novos_sharepoint.csv nem no
 //               relatório da 211; grava data/download_sharepoint_tudo.csv.
-//   --simular   (só com --tudo) conta o que falta e o tamanho, sem baixar nada.
+//   --simular   (só com --tudo) compara o SharePoint com o disco, sem baixar nada, e grava
+//               data/comparacao_sharepoint.csv: novo, mudou (tamanho diferente), movido
+//               (mesmo arquivo em outro caminho) e so_no_computador (não está no SharePoint).
 
 import { chromium } from '@playwright/test'
 import fs from 'node:fs'
@@ -29,9 +31,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { classificarExame } from './lib/aso-data.mjs'
 
-const SITE = 'https://engelmigproject-my.sharepoint.com/personal/neiliane_armendane_engelmig_com_br'
-const RAIZ =
-  '/personal/neiliane_armendane_engelmig_com_br/Documents/From G Suite Drive/2 - DEPARTAMENTO PESSOAL/DOCUMENTOS DE EMPREGADOS - GC GVA/1 - GV ATIVOS'
+const SITE = 'https://engelmigproject-my.sharepoint.com/personal/nathallya_nunes_engelmig_com_br'
+const RAIZ = '/personal/nathallya_nunes_engelmig_com_br/Documents/7 - DOCUMENTOS EMPREGADOS - GV/1 - GV ATIVOS'
 const URL_LOGIN = `https://engelmigproject-my.sharepoint.com/shared?id=${encodeURIComponent(RAIZ)}`
 
 const args = process.argv.slice(2)
@@ -47,6 +48,7 @@ const TUDO = args.includes('--tudo')
 const SIMULAR = args.includes('--simular')
 const RELATORIO_TUDO = path.resolve('data/download_sharepoint_tudo.csv')
 const NOVOS = path.resolve('data/novos_sharepoint.csv')
+const COMPARACAO = path.resolve('data/comparacao_sharepoint.csv')
 const PERFIL = path.join(os.homedir(), 'AppData', 'Local', 'giro-sharepoint-sessao')
 const MAPA = path.resolve('data/mapa_sharepoint_211.csv')
 const RELATORIO = path.resolve('data/download_sharepoint_211.csv')
@@ -132,7 +134,7 @@ async function pedir(request, url, { binario = false } = {}) {
 async function listar(request, caminho) {
   const url =
     `${SITE}/_api/web/GetFolderByServerRelativePath(decodedurl=@p)` +
-    `?$expand=Folders,Files&$select=Folders/Name,Files/Name,Files/Length&${alias(caminho)}`
+    `?$expand=Folders,Files&$select=Folders/Name,Files/Name,Files/Length,Files/TimeLastModified&${alias(caminho)}`
   return pedir(request, url)
 }
 
@@ -219,10 +221,53 @@ function destinosLocais(remotas) {
     })
 }
 
+// Arquivos do disco, relativos a DESTINO.
+function arquivosLocais(dir = DESTINO) {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const completo = path.join(dir, e.name)
+    if (e.isDirectory()) return arquivosLocais(completo)
+    return e.name.toLowerCase() === 'desktop.ini' ? [] : [path.relative(DESTINO, completo)]
+  })
+}
+
+// Junta o que a simulação viu no SharePoint com o que há no disco. `ignorar` são os
+// caminhos cuja listagem falhou: neles não dá para afirmar que algo saiu do SharePoint.
+function comparar(vistos, diferencas, ignorar) {
+  const baixa = (p) => p.toLowerCase()
+  const sobras = arquivosLocais()
+    .filter((p) => !vistos.has(baixa(p)) && !ignorar.some((i) => baixa(p) === i || baixa(p).startsWith(i + path.sep)))
+    .map((p) => ({ situacao: 'so_no_computador', arquivo: p, tamanho: fs.statSync(path.join(DESTINO, p)).size }))
+
+  // Movido ou renomeado: mesmo nome e tamanho em outro lugar; depois, mesmo tamanho na mesma pessoa.
+  const pessoa = (p) => baixa(p.split(path.sep)[0])
+  const casar = (chaveDe) => {
+    const livres = new Map()
+    for (const s of sobras.filter((x) => !x.usado)) {
+      const k = chaveDe(s)
+      if (!livres.has(k)) livres.set(k, [])
+      livres.get(k).push(s)
+    }
+    for (const n of diferencas.filter((x) => x.situacao === 'novo')) {
+      const antigo = livres.get(chaveDe(n))?.shift()
+      if (!antigo) continue
+      antigo.usado = true
+      n.situacao = 'movido'
+      n.antes = antigo.arquivo
+    }
+  }
+  casar((x) => `${baixa(path.basename(x.arquivo))}|${x.tamanho}`)
+  casar((x) => `${pessoa(x.arquivo)}|${x.tamanho}`)
+  return [...diferencas, ...sobras.filter((s) => !s.usado)]
+}
+
 async function baixarTudo(context) {
   const { request } = context
   let parar = '' // motivo para encerrar antes do fim
   const resultados = []
+  const vistos = new Set() // caminhos locais (minúsculos) que existem no SharePoint
+  const diferencas = []
+  const semListagem = []
   const novoTotal = () => ({ faltam: 0, mudaram: 0, baixados: 0, pulados: 0, bytes: 0, erros: [] })
 
   const falhou = async (total, onde, e) => {
@@ -239,6 +284,8 @@ async function baixarTudo(context) {
     const destino = path.join(local, nomeLocal(f.Name))
     const tamanho = Number(f.Length)
     const existe = fs.existsSync(destino)
+    const relativo = path.relative(DESTINO, destino)
+    vistos.add(relativo.toLowerCase())
     if (existe && fs.statSync(destino).size === tamanho) {
       total.pulados++
       return
@@ -246,6 +293,7 @@ async function baixarTudo(context) {
     total.faltam++
     if (existe) total.mudaram++
     if (SIMULAR) {
+      diferencas.push({ situacao: existe ? 'mudou' : 'novo', arquivo: relativo, tamanho, modificado: f.TimeLastModified })
       total.bytes += tamanho
       return
     }
@@ -267,6 +315,7 @@ async function baixarTudo(context) {
     try {
       conteudo = await listar(request, remoto)
     } catch (e) {
+      semListagem.push(path.relative(DESTINO, local).toLowerCase())
       return falhou(total, path.relative(DESTINO, local), e)
     }
     if (!SIMULAR) fs.mkdirSync(local, { recursive: true })
@@ -319,6 +368,20 @@ async function baixarTudo(context) {
         `${soma('pulados')} já existiam, ${soma('erros')} erros, ${feitos}/${fila.length} pastas. Relatório: ${RELATORIO_TUDO}`,
     )
     if (parar) log(parar)
+    // Só compara com a varredura completa; interrompida, quase tudo pareceria removido.
+    if (SIMULAR && !parar && feitos === fila.length) {
+      const linhas = comparar(vistos, diferencas, semListagem).sort((a, b) => a.arquivo.localeCompare(b.arquivo))
+      const colunas = ['situacao', 'arquivo', 'antes', 'tamanho', 'modificado']
+      fs.writeFileSync(
+        COMPARACAO,
+        '\ufeff' + [colunas.join(';'), ...linhas.map((l) => colunas.map((c) => String(l[c] ?? '').replace(/;/g, ',')).join(';'))].join('\r\n') + '\r\n',
+      )
+      const conta = (s) => linhas.filter((l) => l.situacao === s).length
+      log(
+        `Comparação: ${conta('novo')} novos, ${conta('mudou')} mudaram, ${conta('movido')} movidos ou renomeados, ` +
+          `${conta('so_no_computador')} só no computador. Detalhes: ${COMPARACAO}`,
+      )
+    }
     if (parar || soma('erros')) process.exitCode = 1
   }
 }

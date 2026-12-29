@@ -1584,3 +1584,13 @@ Substitui o "ainda não autorizou enviar nada para fora" acima.
 - Conferido no banco real (só leitura, 15/12): dos 246 ativos, todos têm o último ASO com arquivo e existente no storage; as 231 AVPs idem; 0 sem registro de ASO e 0 de quem exige AVP sem AVP. Ou seja, não havia nada a anexar.
 - Verificado: `npm run teste:ultimos-exames` (4 casos) e `tsc --noEmit` limpos. Não visto no navegador. Sem commit.
 - Não mexi nas mudanças preexistentes de `components/sidebar.tsx`, `components/icones.tsx` e `lib/sidebar.ts` (de outro trabalho).
+
+## Documentos mudaram de OneDrive — 29/12/2026 (Claude)
+
+- Origem nova: OneDrive de Nathallya (DP), `Documents/7 - DOCUMENTOS EMPREGADOS - GV/1 - GV ATIVOS`. O local de Neiliane (citado nas seções anteriores) não vale mais.
+- `scripts/baixar-sharepoint.mjs` aponta para o novo (vale para `aso:sincronizar` e o atalho). A sessão Edge salva acessou sem novo login.
+- `--tudo --simular` agora grava `data/comparacao_sharepoint.csv` (novo, mudou, movido, so_no_computador). "Igual" = mesmo caminho e tamanho; o conteúdo não é comparado.
+- Resultado: 908 pastas, 0 erros; 51.568 iguais, 186 novos, 4 mudaram, 175 movidos/renomeados, 209 só no computador (191 são duas pastas inteiras, fora do mapa 211). No mapa 211, nenhuma pasta sumiu; novos: 22 de ASO e 11 de AVP.
+- Feito com ok de Matheus (29/12): cópia dos 4 que mudaram em `Área de Trabalho\Colaboradores - versões antigas`; `aso:sincronizar` (87 baixados, 68 pendentes na conferência = 45 ASO + 23 AVP, 0 importados, 0 falhas); depois `--tudo` (283 baixados, 0 erros, 908/908). Nada foi apagado do disco.
+- Das 68 pendências, pela data sugerida: 21 mais novas que o registrado, 8 iguais, 11 mais antigas, 28 sem data. Arquivo movido/renomeado e nunca registrado em `aso_arquivos` volta à fila como novo (34 dos 68).
+- Pendente: Matheus conferir a fila; perguntar à DP pelos exames da 211 que saíram sem substituto (lista em `data/comparacao_sharepoint_29-12.csv`). Script, memória e nota commitados na `main` com ok de Matheus (29/12).
